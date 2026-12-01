@@ -326,7 +326,10 @@ async function carregarOcupacaoSaldo() {
   comFilial(hist); comFilial(pend);
   const chavesPend = new Set(pend.map(r => `${r.posicao}|${chave(r.codigo)}|${chave(r.lote)}`));
   for (const r of hist) if (!chavesPend.has(`${r.posicao}|${chave(r.codigo)}|${chave(r.lote)}`)) (m[r.posicao] ||= []).push({ ...r, _tab:'historico' });
-  for (const r of pend) (m[r.posicao] ||= []).push({ ...r, _tab:'lancamentos', pend:true });
+  // _antesPend: quanto a vaga tinha do mesmo produto+lote antes da contagem (a conciliação usa).
+  const antesPend = new Map();
+  for (const r of hist) { const k = `${r.posicao}|${chave(r.codigo)}|${chave(r.lote)}`; if (chavesPend.has(k)) antesPend.set(k, (antesPend.get(k) || 0) + (Number(r.quantidade) || 0)); }
+  for (const r of pend) (m[r.posicao] ||= []).push({ ...r, _tab:'lancamentos', pend:true, _antesPend:antesPend.get(`${r.posicao}|${chave(r.codigo)}|${chave(r.lote)}`) || 0 });
   // Pedidos separados (mapa.html → aba Pedidos separados): saíram do
   // drive-in mas continuam no armazém do ERP até faturar — contam como
   // mapeados, num lugar só chamado SEPARAÇÃO.

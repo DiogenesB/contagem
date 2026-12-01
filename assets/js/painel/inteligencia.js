@@ -42,6 +42,7 @@ const INTEL_TIPOS = {
   'fefo':            { rot:'FEFO',                          cor:'warn', peso:0.8 },
   'regra-validade':  { rot:'Armazém × validade',            cor:'neg',  peso:0.7 },
   'parado':          { rot:'Parado ocupando vaga',          cor:'mute', peso:0.5 },
+  'lote-trocado':    { rot:'Lote trocado na expedição',     cor:'neg',  peso:1.2 },
 };
 const INTEL_COR = { neg:'t-neg', warn:'t-warn', info:'t-info', alt:'t-alt', pos:'t-ok', mute:'t-mute' };
 
@@ -86,7 +87,7 @@ async function intelCarregarDados(forcar = false) {
       tenta(buscarTudo(() => sb.from('estoque_ref_mov')
         .select('quando, filial, codigo, lote, armazem, saldo_antes, saldo_depois, delta, tipo').gte('quando', desde).order('quando'))),
       tenta(buscarTudo(() => sb.from('alteracoes')
-        .select('quem, acao, posicao, codigo, lote, armazem, qtd_antes, qtd_depois, created_at').gte('created_at', desde).order('created_at'))),
+        .select('id, quem, acao, posicao, codigo, lote, armazem, qtd_antes, qtd_depois, created_at, tabela_ref, ref_id, obs').gte('created_at', desde).order('created_at').order('id'))),
       tenta(buscarTudo(() => sb.from('inteligencia_decisao')
         .select('id, quando, quem, chave, tipo, decisao, ate, detalhes').gte('quando', desdeDec).order('quando'))),
       tenta(buscarTudo(() => sb.from('erp_mov')
@@ -139,6 +140,12 @@ function intelIndexar() {
     if (p && e.tipo_mov === 'Saída') (erpPed.get(p) || erpPed.set(p, []).get(p)).push(e);
   }
   Object.assign(_intel, { porKa, porKc, altKc, ocupou, ultima, porTipo, erpKa, erpKc, erpSeq, erpPed });
+  // Conciliação (conciliacao.js): o filme do mapa por produto+lote+armazém
+  // e desde quando existe o filme do ERP.
+  _intel.movIni = (_intel.mov || []).reduce((m, x) => Math.min(m, iTs(x.quando) || m), Infinity);
+  if (!Number.isFinite(_intel.movIni)) _intel.movIni = 0;
+  _intel.mapKa = typeof ccIndexarMapa === 'function' ? ccIndexarMapa(_intel.alt) : null;
+  intelAvaliarDecisoes();
 }
 
 /* ── leitura dos movimentos do ERP ── */
@@ -261,11 +268,39 @@ function intelHistoriaHTML(l) {
   return `<details class="iv-hist"><summary>História do lote (${h.length})</summary><ol>${h.map(x => `<li><span class="tag ${x.o === 'ERP' ? 't-info' : 't-mute'}">${x.o}</span> ${x.txt}</li>`).join('')}</ol></details>`;
 }
 
-// Tipo que você costuma recusar perde certeza; o que aceita, mantém.
+// A certeza de cada tipo segue o quanto ele ACERTA de verdade: correção
+// aplicada que fechou a linha conta a favor; "Não é isso", correção
+// desfeita ou que não fechou a linha contam contra (intelAvaliarDecisoes).
 function intelFator(tipo) {
-  const t = _intel.porTipo?.[tipo];
-  if (!t) return 1;
-  return 0.5 + 0.5 * (t.a + 3) / (t.a + t.r + 3);
+  const t = _intel.acerto?.[tipo];
+  if (t && t.acertou + t.errou > 0) return 0.55 + 0.45 * (t.acertou + 3) / (t.acertou + t.errou + 3);
+  const v = _intel.porTipo?.[tipo];
+  if (!v) return 1;
+  return 0.5 + 0.5 * (v.a + 3) / (v.a + v.r + 3);
+}
+
+/* Quanto cada tipo de sugestão acerta: olha cada correção aplicada (há
+   mais de 2 horas, não desfeita) e vê se a linha daquele produto+lote
+   fechou. "Não é isso" e desfeita contam como erro. */
+function intelAvaliarDecisoes() {
+  const ac = {};
+  const lista = typeof _sCalc !== 'undefined' ? _sCalc?.lista : null;
+  const decs = _intel.dec || [];
+  const desfeitas = new Set(decs.filter(d => d.decisao === 'desfez').map(d => d.detalhes?.desfez));
+  const aberta = (cod, lote) => !!lista?.some(l => l.estado !== 'ok' && normalizarCodigo(l.cod) === normalizarCodigo(cod) && chave(l.lote) === chave(lote));
+  const limite = Date.now() - 2 * 3600e3, desde = Date.now() - 90 * 864e5;
+  for (const d of decs) {
+    if (iTs(d.quando) < desde || !d.tipo) continue;
+    const t = ac[d.tipo] ||= { aplicou:0, acertou:0, errou:0, naoFechou:0, desfez:0, recusou:0, esperando:0 };
+    if (d.decisao === 'recusou') { t.recusou++; t.errou++; continue; }
+    if (d.decisao !== 'aplicou') continue;
+    t.aplicou++;
+    if (desfeitas.has(d.id)) { t.desfez++; t.errou++; continue; }
+    if (iTs(d.quando) > limite || !lista || !d.detalhes?.codigo) { t.esperando++; continue; }
+    if (aberta(d.detalhes.codigo, d.detalhes.lote)) { t.naoFechou++; t.errou++; } else t.acertou++;
+  }
+  _intel.acerto = ac;
+  return ac;
 }
 
 /* Quem pôs o item na vaga (pela trilha de alterações). */
@@ -316,6 +351,17 @@ function intelAnalisarLinha(l) {
     if (pistaQuem) a.pistas.push(pistaQuem);
     a.acoes.push({ rot:`Trocar o código para ${l.codSis}`, op:'campo', campo:'codigo', novo:l.codSis, primaria:true });
     return a;
+  }
+
+  // ── CONCILIAÇÃO (conciliacao.js): ponto em que mapa e ERP batiam, o
+  //    que aconteceu depois, o que ficou sem par. Quando dá, é ela que
+  //    explica; quando não dá (diferença mais velha que o filme do ERP),
+  //    seguem as regras abaixo. Lote que não existe olha antes se é lote
+  //    ou código digitado errado. ──
+  const ctxC = { base, un, vagasTxt, pistaQuem, separado:l.itens.some(r => r.sep) };
+  if (l.estado !== 'lote' && l.estado !== 'sem-saldo' && typeof intelConciliarLinha === 'function') {
+    const c = intelConciliarLinha(l, ctxC);
+    if (c) return c;
   }
 
   // ── armazém trocado: o ERP transferiu e o mapa não acompanhou? ──
@@ -397,6 +443,11 @@ function intelAnalisarLinha(l) {
     }
   }
 
+  if ((l.estado === 'lote' || l.estado === 'sem-saldo') && typeof intelConciliarLinha === 'function') {
+    const c = intelConciliarLinha(l, ctxC);
+    if (c) return c;
+  }
+
   // ── mapa tem mais do que o ERP (inclui lote sem par e sem saldo) ──
   const sobraQ = l.mapa - Math.max(0, l.sistema || 0);
   if (sobraQ > 0.001 && (l.estado === 'sobra' || l.estado === 'lote' || l.estado === 'sem-saldo')) {
@@ -411,9 +462,12 @@ function intelAnalisarLinha(l) {
     // O caminho do lote: transferido para outro armazém e (talvez) faturado de lá.
     const cad = iCadeia(l);
     const cartao = cad && cad.fat + cad.pend > 0.001 && intelCartaoCadeia(l, cad, { base, un, sobraQ, baixavel, vagasTxt, pistaQuem, separado });
-    if (cartao) return cartao;
     // Uma nota (ou as notas de um mesmo dia) com exatamente a diferença: foi faturado e só falta expedir no mapa.
     const nota = iNotaExata(l, sobraQ, diaMapa.getTime());
+    // O caminho por outro armazém só ganha se explicar a diferença inteira
+    // (ou se não houver nota que explique). Antes ganhava sempre: o SOLUBPHOS
+    // mostrava 60 L pelo D2 quando a NF de 850 L explicava tudo.
+    if (cartao && (cartao._bate || !nota)) return cartao;
     if (nota) return intelCartaoNota(l, nota, { base, un, sobraQ, baixavel, vagasTxt, separado });
     const erpSai = l.armsMapa.flatMap(a => _intel.erpKa?.get(`${l.kc}|${a}`) || [])
       .filter(e => (e.tipo_mov === 'Saída' || e.tipo_mov === 'Saída Interna') && iErpTs(e) >= diaMapa.getTime());
@@ -587,6 +641,20 @@ function intelCartaoCadeia(l, cad, ctx) {
   const destL = (_sCalc?.lista || []).find(o => o !== l && o.kc === l.kc && o.armsMapa.includes(para));
   const jaMapeado = Math.min(cad.pend, destL ? destL.mapa : 0);
   cad = { ...cad, pend:Math.max(0, cad.pend - jaMapeado) };
+  // Nota que o mapa já expediu (mesma quantidade, no dia ou depois) não
+  // explica a sobra de agora.
+  const saidasMapa = (_intel.altKc?.get(l.kc) || [])
+    .map(x => ({ q:(Number(x.qtd_antes) || 0) - (Number(x.qtd_depois) || 0), t:iTs(x.created_at), acao:x.acao, arm:normalizarArmazem(x.armazem) }))
+    .filter(x => x.q > 0.001 && ['expediu', 'liberou', 'limpou', 'ajustou'].includes(x.acao) && (!x.arm || x.arm === armM));
+  const jaFoi = new Set();
+  let jaBaixado = 0;
+  for (const n of cad.nfs) {
+    if (n.interna) continue;
+    const t0 = new Date(`${String(n.e.emissao).slice(0, 10)}T00:00:00`).getTime();
+    const m = saidasMapa.find(x => !jaFoi.has(x) && x.t >= t0 && iPerto(x.q, n.q, 0.005));
+    if (m) { jaFoi.add(m); n.jaBaixado = m; jaBaixado += n.q; }
+  }
+  cad = { ...cad, fat:Math.max(0, cad.fat - jaBaixado), nfs:cad.nfs.filter(n => !n.jaBaixado), nfsTodas:cad.nfs };
   if (cad.fat + cad.pend <= 0.001) return null;
   const nfsTxt = [...new Set(cad.nfs.filter(n => !n.interna).map(n => n.e.nf).filter(Boolean))];
   const ultT = Math.max(...cad.trans.map(t => t.ts), ...cad.nfs.map(n => iErpTs(n.e)));
@@ -597,7 +665,7 @@ function intelCartaoCadeia(l, cad, ctx) {
   const passos = [`<b>Mapa:</b> ${q(l.mapa)} no ${esc(armM)} em ${vagasTxt}${pistaQuem ? ` — ${pistaQuem.replace(/^Mapeado por/, 'mapeado por').replace(/\.$/, '')}` : ''}.`];
   for (const t of cad.trans) {
     passos.push(`<b>ERP ${iDia(t.s)}:</b> ${q(t.qtd)} ${t.codDif ? `fracionado (vira ${esc(t.e.descricao || t.e.codigo)})` : t.rota === 'transferência' ? 'transferidos' : esc(t.rota)} <b>${esc(armM)} → ${esc(t.para)}</b> · doc ${esc(t.s.nf || '—')}${t.s.usuario ? ` · por <b>${esc(t.s.usuario)}</b>` : ''}.`);
-    for (const n of t.nfs) passos.push(n.interna ? `<b>ERP ${iDia(n.e)}:</b> ${q(n.q)} seguiram do ${esc(t.para)} para outro armazém · doc ${esc(n.e.nf || '—')}.`
+    for (const n of t.nfs) passos.push(n.jaBaixado ? `<b>ERP ${iDia(n.e)}:</b> ${q(n.q)} saíram do ${esc(t.para)} na NF ${esc(n.e.nf || '—')} — <span class="cc-mute">já expedido no mapa em ${fmtTS(new Date(n.jaBaixado.t).toISOString())}</span>.` : n.interna ? `<b>ERP ${iDia(n.e)}:</b> ${q(n.q)} seguiram do ${esc(t.para)} para outro armazém · doc ${esc(n.e.nf || '—')}.`
       : `<b>ERP ${iDia(n.e)}:</b> ${q(n.q)} saíram do ${esc(t.para)} na <b>NF ${esc(n.e.nf || '—')}</b>${n.e.tes_desc ? ` (${esc(n.e.tes_desc.toLowerCase())})` : ''}${n.e.pedido ? ` · pedido ${esc(n.e.pedido)}` : ''}${n.e.cli_nome ? ` · ${esc(n.e.cli_nome)}${n.e.cli_uf ? '/' + esc(n.e.cli_uf) : ''}` : ''}${n.e.usuario ? ` · por ${esc(n.e.usuario)}` : ''}.`);
     for (const v of t.voltas) passos.push(`<b>ERP ${iDia(v.e)}:</b> ${q(v.q)} voltaram do ${esc(t.para)} para o ${esc(armM)}.`);
   }
@@ -607,11 +675,14 @@ function intelCartaoCadeia(l, cad, ctx) {
     : nadaFat ? (dentro ? `Foi para o ${esc(para)} ${haQuanto(ultT)}, esperando faturar` : `Foi para o ${esc(para)} e ainda não faturou`)
     : `${q(cad.fat)} saíram na NF ${nfsTxt.map(esc).join(', ')}; ${q(cad.pend)} ainda no ${esc(para)}`;
   const total = cad.fat + cad.pend, bate = iPerto(total, sobraQ, 0.05);
-  const a = base(nadaFat ? 'transf-pendente' : 'transf-faturado', (bate ? 97 : 84) - (nadaFat ? 4 : 0), titulo,
+  // Certeza proporcional ao quanto da diferença o caminho explica.
+  const cobre = sobraQ > 0.001 ? Math.min(1, total / sobraQ) : 0;
+  const a = base(nadaFat ? 'transf-pendente' : 'transf-faturado', (bate ? 97 : Math.round(30 + 54 * cobre)) - (nadaFat ? 4 : 0), titulo,
     `<ol class="iv-passos">${passos.map(x => `<li>${x}</li>`).join('')}</ol>`,
     { quando:new Date(ultT).toISOString(), grupo:dentro ? 'aguardando' : 'arrumar' });
+  a._bate = bate;
   a.pistas.push(bate ? `O que saiu do ${esc(armM)} no ERP (${q(total)}) é exatamente o que o mapa tem a mais.`
-    : `O mapa tem ${q(sobraQ)} a mais no ${esc(armM)}; o caminho no ERP explica ${q(total)}.`);
+    : `O mapa tem ${q(sobraQ)} a mais no ${esc(armM)}; o caminho no ERP explica só ${q(total)} — ${q(Math.max(0, sobraQ - total))} continuam sem explicação.`);
   if (cad.pend > 0.001) a.pistas.push(`O ${esc(para)}${nomeP} ainda tem ${q(cad.pend)} deste lote no ERP e ninguém mapeou como ${esc(para)}: ou o palete continua na vaga do ${esc(armM)}, ou já foi para a área de expedição.`);
   if (separado) a.pistas.push('Parte está na área de separação — expedir por lá (mapa → Pedidos separados).');
   if (dentro) a.pistas.push(`Vira tarefa ${fmtTS(new Date(iMaisUmDiaUtil(ultT)).toISOString())} se ninguém mexer.`);
@@ -897,6 +968,8 @@ function intelCalcular() {
   const lista = (_sCalc?.lista || []).filter(l => l.estado !== 'ok');
   const out = [];
   for (const l of lista) { const a = intelAnalisarLinha(l); if (a) out.push(a); }
+  // Entre linhas (conciliacao.js): sobra de um lote que casa com a falta de outro.
+  if (typeof intelCruzar === 'function') out.splice(0, out.length, ...intelCruzar(out));
   out.push(...intelRegras(), ...intelSeparacao());
   const agora = Date.now();
   for (const a of out) {
@@ -919,7 +992,7 @@ function intelVereditoHTML(l) {
       if ($('page-saldo')?.classList.contains('active')) { renderSaldo?.(); renderSaldoErp?.(); }
     }).catch(() => {});
   }
-  const a = intelAnalisarLinha(l);
+  const a = _intel.cruz?.get(l.k) || intelAnalisarLinha(l);
   if (!a || a.grupo === 'semPista' && a.conf < 40) return '';
   a.id = intelChave(a);
   _intel.soltos ||= new Map();
@@ -965,6 +1038,7 @@ async function intelAcao(id, i) {
   if (x.op === 'aba')          { irPara('saldo'); saAba(x.aba); return; }
   if (x.op === 'url')          { window.open(x.url, '_blank', 'noopener'); return; }
   if (x.op === 'expedir-sep')  return intelExpedirSep(a);
+  if (x.op === 'lote')         { irPara('saldo'); saVerNasDivergencias(x.lote); return; }
 }
 
 async function intelRegistrar(a, decisao, detalhes = {}, ate = null) {
@@ -972,6 +1046,7 @@ async function intelRegistrar(a, decisao, detalhes = {}, ate = null) {
     const { error } = await sb.from('inteligencia_decisao').insert({
       quem:QUEM || USUARIO?.nome || null, chave:a.id, tipo:a.tipo, decisao, ate,
       detalhes:{ titulo:String(a.titulo || '').replace(/<[^>]+>/g, ''), conf:a.conf, lote:a.l?.lote, codigo:a.l?.cod,
+                 mapa:a.l?.mapa ?? null, sistema:a.l?.sistema ?? null, conciliado:!!a.conc, fechava:a.conc ? !!a.conc.fecha : null,
                  armazem:a.l?.armsMapa?.[0] || a.l?.armsSis?.[0] || null, quemMapeou:a.l ? intelQuemMapeou(a.l) : [], ...detalhes },
     });
     if (error) throw error;
@@ -1039,7 +1114,7 @@ function intelPlanoBaixa(itens, qtd) {
    transferiu e o palete ficou onde estava). A vaga fica com dois registros. */
 async function intelDividir(a, x) {
   const l = a.l, un = l.un || '', arm = normalizarArmazem(x.arm);
-  const plano = iVagasPara(l.itens, x.qtd);
+  const plano = iVagasPara(l.itens.filter(r => !x.armDe || normalizarArmazem(r.armazem) === x.armDe), x.qtd);
   if (!plano.length) return;
   const txt = plano.map(p => `  ${p.r.pos}: ${num(p.r.quantidade)} no ${p.r.armazem} → ${num(Math.round((p.r.quantidade - p.sai) * 1000) / 1000)} no ${p.r.armazem} + ${num(Math.round(p.sai * 1000) / 1000)} no ${arm}`).join('\n');
   if (!confirm(`${String(a.titulo).replace(/<[^>]+>/g, '')}\n\nDividir ${l.produto} · lote ${l.lote}:\n${txt}\n\nO palete continua na mesma vaga. Fica em Alterações e dá para desfazer na tela Hoje.`)) return;
@@ -1113,7 +1188,7 @@ async function intelSepArm(a, x) {
 }
 async function intelBaixar(a, x) {
   const l = a.l, un = l.un || '';
-  const plano = intelPlanoBaixa(l.itens, x.qtd);
+  const plano = intelPlanoBaixa(l.itens.filter(r => !x.armDe || normalizarArmazem(r.armazem) === x.armDe), x.qtd);
   if (!plano.length) return;
   const txt = plano.map(p => `  ${p.r.pos}: ${num(p.r.quantidade)} → ${num(Math.round((p.r.quantidade - p.sai) * 1000) / 1000)} ${un}`).join('\n');
   if (!confirm(`${String(a.titulo).replace(/<[^>]+>/g, '')}\n\nBaixar ${num(Math.round(x.qtd * 1000) / 1000)} ${un} de ${l.produto} · lote ${l.lote}:\n${txt}\n\nFica em Alterações e dá para desfazer na tela Hoje.`)) return;
@@ -1365,6 +1440,8 @@ function renderHoje() {
       </tbody></table></div>` : '<div class="hj-vazio">Nada ainda hoje.</div>'}
     </section>
 
+    ${intelAcertoHTML()}
+
     ${quem.length ? `<section class="hj-sec">
       <h2>Correções por quem mapeou <small>últimos 90 dias — para treinar, não para punir</small></h2>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quem</th><th class="num">Correções</th><th>Mais comum</th></tr></thead><tbody>
@@ -1372,6 +1449,26 @@ function renderHoje() {
           return `<tr><td>${esc(q)}</td><td class="num">${num(x.n)}</td><td>${esc(INTEL_TIPOS[top[0]]?.rot || top[0])} (${top[1]})</td></tr>`; }).join('')}
       </tbody></table></div>
     </section>` : ''}`;
+}
+
+/* Quanto a inteligência acerta, por tipo (últimos 90 dias). */
+function intelAcertoHTML() {
+  const ac = intelAvaliarDecisoes();
+  const linhas = Object.entries(ac).filter(([, t]) => t.aplicou + t.recusou > 0)
+    .sort((a, b) => (b[1].aplicou + b[1].recusou) - (a[1].aplicou + a[1].recusou));
+  if (!linhas.length) return '';
+  const tot = linhas.reduce((s, [, t]) => ({ ac:s.ac + t.acertou, er:s.er + t.errou }), { ac:0, er:0 });
+  const pc = (a, e) => a + e ? `${num(Math.round(a / (a + e) * 100))}%` : '—';
+  return `<section class="hj-sec" id="hj-acerto">
+    <details><summary><h2>Quanto a inteligência acerta <small>últimos 90 dias · ${pc(tot.ac, tot.er)} no geral</small></h2></summary>
+      <p class="hj-txt">Correção aplicada que fechou a linha conta como acerto. "Não é isso", correção desfeita ou que não fechou a linha contam como erro — e o tipo perde certeza nas próximas sugestões.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tipo</th><th class="num">Aplicadas</th><th class="num">Fecharam</th><th class="num">Não fecharam</th><th class="num">Desfeitas</th><th class="num">"Não é isso"</th><th class="num">Acerto</th></tr></thead><tbody>
+      ${linhas.map(([tipo, t]) => `<tr><td>${esc(INTEL_TIPOS[tipo]?.rot || tipo)}</td><td class="num">${num(t.aplicou)}${t.esperando ? `<div class="sub">${num(t.esperando)} aguardando</div>` : ''}</td>
+        <td class="num">${num(t.acertou)}</td><td class="num">${num(t.naoFechou)}</td><td class="num">${num(t.desfez)}</td><td class="num">${num(t.recusou)}</td>
+        <td class="num"><b>${pc(t.acertou, t.errou)}</b></td></tr>`).join('')}
+      </tbody></table></div>
+    </details>
+  </section>`;
 }
 
 /* Contador do menu sem precisar abrir a tela: carrega em segundo plano

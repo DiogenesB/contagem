@@ -771,6 +771,18 @@ function iniciais(nome) {
    em silêncio e a leitura devolve vazio — o resto continua
    funcionando.
    ═══════════════════════════════════════════════════════════════ */
+/* "armazém 42 → D2; lote A → B": o que mudou num item. A conciliação
+   da inteligência lê esse texto para saber de onde a quantidade saiu. */
+function mudancasDoItem(antes, depois) {
+  if (!antes) return '';
+  const p = [];
+  const dif = (a, b) => String(a ?? '').trim().toUpperCase() !== String(b ?? '').trim().toUpperCase();
+  if (dif(normalizarCodigo(antes.codigo), normalizarCodigo(depois.codigo))) p.push(`código ${normalizarCodigo(antes.codigo) || 'vazio'} → ${normalizarCodigo(depois.codigo)}`);
+  if (dif(antes.lote, depois.lote)) p.push(`lote ${String(antes.lote || 'vazio').trim().toUpperCase()} → ${String(depois.lote || '').trim().toUpperCase()}`);
+  if (dif(normalizarArmazem(antes.armazem), normalizarArmazem(depois.armazem))) p.push(`armazém ${normalizarArmazem(antes.armazem) || 'vazio'} → ${normalizarArmazem(depois.armazem)}`);
+  return p.join('; ');
+}
+
 async function registrarAlteracao(reg) {
   try {
     const { error } = await sb.from('alteracoes').insert({

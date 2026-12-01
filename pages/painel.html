@@ -913,6 +913,13 @@ table.sa-sub-t td { padding:6px 10px; background:transparent; white-space:nowrap
 .iv-passos li::before { content:counter(passo); position:absolute; left:0; top:1px; width:18px; height:18px; border-radius:50%; background:var(--surface-3, var(--surface-2)); color:var(--text-2); font:600 .6875rem/18px var(--mono); text-align:center; }
 .iv-passos li:last-child::before { content:'='; background:var(--accent-sf); color:var(--accent); }
 .iv-passos b { color:var(--text); font-weight:600; }
+.cc-passos li.cc-ini::before { content:'\25B8'; }
+.cc-passos li.cc-par { color:var(--text-3); }
+.cc-passos li.cc-par::before { content:'\2713'; background:var(--pos-sf, var(--surface-2)); color:var(--pos, var(--text-2)); }
+.cc-passos li.cc-solto { color:var(--text); }
+.cc-passos li.cc-solto::before { content:'!'; background:var(--warn-sf, var(--surface-2)); color:var(--warn, var(--text)); }
+.cc-passos li.cc-agora::before { content:'='; }
+.cc-mute { color:var(--text-3); }
 .iv-acoes .btn:disabled { opacity:.55; cursor:not-allowed; }
 .iv-pistas li::marker { color:var(--text-3); }
 .iv-acoes { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; align-items:center; }
@@ -3161,11 +3168,12 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/comum/comum.js?v=14"></script>
+<script src="/assets/js/comum/comum.js?v=15"></script>
 <script src="/assets/js/comum/usuarios.js?v=1"></script>
-<script src="/assets/js/painel/saldo-mapeado.js?v=26"></script>
+<script src="/assets/js/painel/saldo-mapeado.js?v=27"></script>
 <script src="/assets/js/painel/saldo-erp.js?v=15"></script>
-<script src="/assets/js/painel/inteligencia.js?v=11"></script>
+<script src="/assets/js/painel/inteligencia.js?v=12"></script>
+<script src="/assets/js/painel/conciliacao.js?v=2"></script>
 <script src="/assets/js/painel/analista.js?v=9"></script>
 <script src="/assets/js/painel/boletim.js?v=4"></script>
 <script src="/assets/js/painel/movimentos.js?v=5"></script>
@@ -5886,6 +5894,8 @@ async function salvarVaga() {
   const certo = await conferirCodigoDaFilial(cod, lote);
   if (certo !== cod) { cod = certo; nome = produtoPorCodigo(certo)?.nome || nome; $('mv-codigo').value = cod; $('mv-produto').value = nome; }
 
+  // Como estava antes (para a trilha dizer o que mudou).
+  const orig = id ? Object.values(_ocupacao).flat().find(r => String(r.id) === String(id) && (r._tab || 'historico') === tab) || null : null;
   busy('mv-btn', 'mv-spin', true);
   try {
     // Se já existe o MESMO produto+lote nesta vaga, soma em vez de
@@ -5927,7 +5937,9 @@ async function salvarVaga() {
     await registrarAlteracao({
       acao: id ? 'editou' : 'ocupou',
       posicao:pos, codigo:cod, produto_nome:nome || cod, lote, armazem:arm,
+      qtd_antes:orig ? Number(orig.quantidade) || 0 : null,
       qtd_depois:qtd, tabela_ref:'historico', ref_id:id || null,
+      obs:orig ? mudancasDoItem(orig, { codigo:cod, lote, armazem:arm }) || null : null,
     });
     fecharModal('modal-vaga');
     toast(jaLa ? `Somado ao palete já existente em ${pos}.` : `Vaga ${pos} salva.`, 'ok');
