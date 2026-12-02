@@ -8,13 +8,15 @@
 #     (a função troca a janela inteira: estorno no ERP some daqui também)
 #  5. Salva a cópia (só com a janela), fecha e anota no log
 #
-#  Quem chama: Agendador do Windows a cada 5 min (como o robô do saldo).
-#  O próprio script decide se é a vez: das $HoraIni às $HoraFim, a cada
-#  $IntervaloMin min, e nunca com o Excel do robô do saldo aberto.
+#  Quem chama: o ROBÔ DO SALDO, logo depois de mandar o saldo (-DoSaldo),
+#  para o saldo e as movimentações chegarem na mesma hora.
+#  Reserva: o Agendador do Windows a cada 5 min. Só roda por ele se o robô
+#  do saldo não chamou há $IntervaloMin min (ex.: saldo com erro), das
+#  $HoraIni às $HoraFim, e nunca com o Excel do robô do saldo aberto.
 #  Na mão: RODAR-MOVIMENTOS.bat (= este script com -Agora; -Dias 60 refaz o histórico).
 # ═══════════════════════════════════════════════════════════════
 
-param([int]$Dias = 0, [switch]$Agora)   # Dias 0 = o padrão abaixo (na 1ª vez, a carga inicial) · -Agora = roda já
+param([int]$Dias = 0, [switch]$Agora, [switch]$DoSaldo)   # Dias 0 = o padrão abaixo (na 1ª vez, a carga inicial) · -Agora = roda já · -DoSaldo = chamado pelo robô do saldo
 
 # ─────────────── CONFIGURE AQUI ───────────────
 $Planilha     = 'C:\RoboSaldo\planilha-mov.xlsx'   # cópia só do robô
@@ -26,7 +28,7 @@ $Filiais      = @('010001', '020006', '090010')
 $Tipos        = @('PA', 'ME')
 $DiasPadrao   = 3      # janela de cada rodada (pega lançamento atrasado e estorno)
 $DiasInicial  = 60     # primeira vez: histórico
-$IntervaloMin = 60     # de quanto em quanto tempo manda (o Agendador chama a cada 5 min)
+$IntervaloMin = 70     # reserva: sem o robô do saldo chamar há 70 min, manda sozinho (o Agendador confere a cada 5 min)
 $HoraIni      = 6      # manda das 6h...
 $HoraFim      = 20     # ...até as 20h
 # ──────────────────────────────────────────────
@@ -125,7 +127,7 @@ try {
   if ($Dias -le 0) { $Dias = if (Test-Path $ArqIni) { $DiasPadrao } else { $DiasInicial } }
   $ate = (Get-Date).Date
   $de  = $ate.AddDays(-($Dias - 1))
-  Anotar "Início (janela $($de.ToString('dd/MM/yyyy')) a $($ate.ToString('dd/MM/yyyy')))"
+  Anotar "Início (janela $($de.ToString('dd/MM/yyyy')) a $($ate.ToString('dd/MM/yyyy')))$(if ($DoSaldo) { ' · junto com o saldo' })"
   if (-not (Test-Path $Planilha)) { throw "Planilha não encontrada: $Planilha" }
   if (-not (Test-Path $ArqChave)) { throw "Arquivo da chave não encontrado: $ArqChave" }
   $chave = (Get-Content $ArqChave -Raw).Trim()

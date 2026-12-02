@@ -128,7 +128,12 @@ SE PARAR DE ATUALIZAR — veja o atualizar-saldo.log
 ROBÔ DAS MOVIMENTAÇÕES (planilha Mov. Estoque · MOVEST01)
 ══════════════════════════════════════════════════════════════
 O QUE FAZ
-  A cada hora, das 6h às 20h, abre a planilha das movimentações escondida, põe
+  Roda junto com o robô do saldo: assim que o saldo é enviado, o robô do
+  saldo chama este na sequência, e o saldo e as movimentações chegam ao
+  sistema na mesma hora (inclusive no "Atualizar" pedido pelo painel).
+  Se o robô do saldo não chamar por 70 min (ex.: saldo com erro), ele
+  manda sozinho, das 6h às 20h.
+  Cada rodada abre a planilha das movimentações escondida, põe
   nas células De/Até os últimos 3 dias, atualiza só essa consulta e
   manda para o sistema as entradas, saídas (NF), saídas e entradas
   internas — só PA e ME das filiais do robô do saldo. A janela é
@@ -140,8 +145,8 @@ INSTALAR (depois do robô do saldo)
   2. No computador do robô: dois cliques no INSTALAR-MOVIMENTOS.bat.
      Ele usa a mesma pasta C:\RoboSaldo e a mesma chave, pede a
      planilha (janela), faz a carga inicial de 60 dias e agenda sozinho
-     (sem perguntas): o Agendador confere a cada 5 min e o robô manda a
-     cada 60 min, das 6h às 20h — nunca junto com o robô do saldo.
+     (sem perguntas). Depois disso ele roda logo depois de cada envio do
+     saldo; o Agendador (a cada 5 min) só serve de reserva.
      Para mudar: $IntervaloMin, $HoraIni e $HoraFim no começo do
      C:\RoboSaldo\atualizar-movimentos.ps1.
   O computador do robô precisa ter a conexão ODBC DADOS_PROTHEUS (a
@@ -149,6 +154,12 @@ INSTALAR (depois do robô do saldo)
 
 RODAR NA HORA
   C:\RoboSaldo\RODAR-MOVIMENTOS.bat
+
+ATUALIZAR OS ROBÔS (quando vier versão nova no repositório)
+  Baixe a pasta robo do repositório e dê dois cliques no
+  ATUALIZAR-ROBOS.bat. Ele copia os dois robôs novos para C:\RoboSaldo,
+  mantém a planilha, as filiais e os tipos que já estavam configurados e
+  guarda a versão anterior como .bak.
 
 SE PARAR — veja C:\RoboSaldo\atualizar-movimentos.log
   - Nada no log no horário: abra o Agendador de Tarefas e veja se a

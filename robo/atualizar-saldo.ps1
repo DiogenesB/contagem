@@ -6,6 +6,8 @@
 #  3. Confere se a consulta atualizou mesmo (senão, não envia nada)
 #  4. Manda as linhas para o Supabase, que troca a foto do saldo
 #  5. Fecha o Excel e anota o resultado no arquivo de log
+#  6. Roda o robô das movimentações logo em seguida (se instalado), para
+#     o saldo e as notas chegarem ao sistema na mesma hora
 #
 #  Quem chama este script é o Agendador de Tarefas do Windows.
 #  Para testar na mão: botão direito no arquivo > Executar com o
@@ -32,6 +34,9 @@ $Tipos    = @('PA', 'ME')
 $IntervaloMin = 60
 $HoraIni      = 6
 $HoraFim      = 19
+# Movimentações junto: depois de mandar o saldo, roda o robô das
+# movimentações (C:\RoboSaldo\atualizar-movimentos.ps1) na sequência.
+$MovJunto     = $true
 # ──────────────────────────────────────────────
 
 $ErrorActionPreference = 'Stop'
@@ -335,6 +340,19 @@ finally {
     Stop-Process -Id $pidExcel -Force -ErrorAction SilentlyContinue
   }
   Remove-Item $ArqPid -Force -ErrorAction SilentlyContinue
+}
+
+# ── 6. Movimentações na mesma hora: com o saldo novo no sistema, as notas,
+#       transferências e entradas que explicam a mudança vão logo atrás.
+#       Erro nas movimentações não muda o resultado do saldo.
+if (-not $falhou -and $MovJunto) {
+  $roboMov = Join-Path (Split-Path -Parent $Log) 'atualizar-movimentos.ps1'
+  if (Test-Path $roboMov) {
+    try {
+      & $roboMov -Agora -DoSaldo
+      Anotar "Movimentações rodaram em seguida (resultado em atualizar-movimentos.log)"
+    } catch { Anotar "Movimentações não rodaram em seguida: $($_.Exception.Message)" }
+  }
 }
 
 if ($falhou) { exit 1 }
