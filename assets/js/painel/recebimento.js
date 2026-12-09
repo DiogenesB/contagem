@@ -1,0 +1,218 @@
+/* ═══════════════════════════════════════════════════════════════
+   SIMBIOSE · RECEBIMENTO (painel)
+
+   Todas as notas que chegaram (o conferente registra no celular):
+   quais já deram entrada no ERP, quais estão paradas, o que falta
+   guardar no drive e onde foi guardado. E as notas que entraram no
+   ERP sem ninguém registrar a chegada.
+
+   Depende de: comum.js, comum/recebimento.js.
+   ═══════════════════════════════════════════════════════════════ */
+
+const _rc = { recs:null, guardas:new Map(), erpIdx:new Map(), erpRows:[], erro:null, periodo:'30', filtro:'', q:'', carregado:0, carregando:null, aberto:null };
+const RC_PERIODOS = [['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias']];
+const rcQuem = () => (typeof USUARIO !== 'undefined' && USUARIO?.nome) || (typeof QUEM !== 'undefined' && QUEM) || 'painel';
+const rcIsoDias = n => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const rcTag = st => `<span class="tag t-${RC_STATUS[st].cls}">${esc(RC_STATUS[st].rot)}</span>`;
+const rcQ = n => num(Math.round((Number(n) || 0) * 1000) / 1000);
+const rcFil = f => typeof badgeFilial === 'function' ? badgeFilial(f) : esc(f || '');
+
+/* ═══════════ CARGA ═══════════ */
+async function carregarRecebimento(forcar = false) {
+  if (_rc.carregando) return _rc.carregando;
+  if (!forcar && _rc.recs && Date.now() - _rc.carregado < 60e3) { renderRecebimento(); return; }
+  if (!_rc.recs && $('rc-corpo')) $('rc-corpo').innerHTML = '<div class="skeleton">carregando o recebimento…</div>';
+  _rc.carregando = (async () => {
+    try {
+      // 180 dias de notas (o período filtra na tela; nota aberta aparece sempre).
+      const recs = await buscarTudo(() => sb.from('recebimento_nf').select('*').gte('chegou_em', rcIsoDias(180)));
+      const ids = recs.map(r => r.id);
+      const guardas = [];
+      for (let i = 0; i < ids.length; i += 150)
+        guardas.push(...await buscarTudo(() => sb.from('recebimento_guarda').select('*').in('rec_id', ids.slice(i, i + 150))));
+      // A nota de entrada pode ter emissão anterior à chegada: busca 15 dias antes da mais antiga.
+      const maisVelha = recs.reduce((m, r) => { const d = String(r.chegou_em || '').slice(0, 10); return d && d < m ? d : m; }, rcIsoDias(Math.max(90, Number(_rc.periodo))));
+      const d0 = new Date(maisVelha + 'T12:00'); d0.setDate(d0.getDate() - 15);
+      const erp = await buscarTudo(() => sb.from('erp_mov')
+        .select('id, filial, nf, serie, codigo, descricao, lote, quantidade, um, armazem, emissao, cli_cod, cli_nome, cli_uf, usuario, usuario_import, tipo_prod, tes_desc, dt_validade')
+        .eq('tipo_mov', 'Entrada').gte('emissao', d0.toISOString().slice(0, 10)));
+      _rc.recs = recs;
+      _rc.guardas = new Map();
+      for (const g of guardas) (_rc.guardas.get(g.rec_id) || _rc.guardas.set(g.rec_id, []).get(g.rec_id)).push(g);
+      _rc.erpRows = erp.filter(r => typeof resolverFilial !== 'function' || resolverFilial(r.filial));
+      _rc.erpIdx = rcIndexarErp(_rc.erpRows);
+      _rc.erro = null;
+      _rc.carregado = Date.now();
+    } catch (e) { _rc.erro = e; }
+  })();
+  try { await _rc.carregando; } finally { _rc.carregando = null; }
+  renderRecebimento();
+  if (_rc.aberto) rcAbrir(_rc.aberto);
+}
+
+/* Cada nota com o que entrou no ERP, o guardado e a situação. */
+function rcLinhas() {
+  return (_rc.recs || []).map(r => {
+    const erp = rcErpDaNota(r, _rc.erpIdx);
+    const itens = rcItens(erp, _rc.guardas.get(r.id) || []);
+    const st = rcStatus(r, itens);
+    const tot = itens.reduce((s, i) => s + i.quantidade, 0);
+    const guard = itens.reduce((s, i) => s + Math.min(i.guardado, i.quantidade), 0);
+    const arms = [...new Set(itens.map(i => i.armazem))];
+    return { r, erp, itens, st, tot, guard, arms, parada:rcParada(r, itens), armDif:!!(r.armazem && arms.some(a => a !== normalizarArmazem(r.armazem))) };
+  });
+}
+// Entrou no ERP (PA/ME) e ninguém registrou a chegada.
+function rcSemChegada(linhas, desde) {
+  const tem = new Set(linhas.map(x => `${String(x.r.filial || '').trim()}|${rcNf(x.r.nf)}`));
+  const g = new Map();
+  for (const r of _rc.erpRows) {
+    if (!['PA', 'ME'].includes(String(r.tipo_prod || '').trim().toUpperCase())) continue;
+    if (String(r.emissao).slice(0, 10) < desde) continue;
+    const k = `${String(r.filial || '').trim()}|${rcNf(r.nf)}`;
+    if (tem.has(k)) continue;
+    (g.get(k) || g.set(k, []).get(k)).push(r);
+  }
+  return [...g.values()].map(rs => ({ r:rs[0], rs })).sort((a, b) => String(b.r.emissao).localeCompare(String(a.r.emissao)));
+}
+
+/* Contador do menu: notas paradas (chegaram e não deram entrada no ERP há mais de 24 h). */
+function rcBadge(n) {
+  const el = $('nc-recebimento');
+  if (!el) return;
+  el.textContent = n; el.className = 'nav-count' + (n ? ' alerta' : '');
+}
+async function rcContar() {
+  try {
+    const { data, error } = await sb.from('recebimento_nf').select('id').eq('cancelado', false)
+      .lte('chegou_em', new Date(Date.now() - RC_HORAS_PARADA * 3600e3).toISOString()).gte('chegou_em', rcIsoDias(30));
+    if (error) throw error;
+    if (!data?.length) { rcBadge(0); return; }
+    // Pode ter nota parada: só olhando o ERP dá para saber, então carrega.
+    await carregarRecebimento(true);
+  } catch { rcBadge(0); }
+}
+
+/* ═══════════ TELA ═══════════ */
+function rcSet(campo, v) { _rc[campo] = _rc[campo] === v && campo === 'filtro' ? '' : v; renderRecebimento(); }
+
+function renderRecebimento() {
+  const corpo = $('rc-corpo');
+  if (!_rc.erro && _rc.recs) rcBadge(rcLinhas().filter(x => x.parada).length);
+  if (!corpo) return;
+  $('rc-ctrl').innerHTML = `<div class="seg">${RC_PERIODOS.map(([v, t]) => `<button class="${_rc.periodo === v ? 'active' : ''}" onclick="rcSet('periodo','${v}')">${t}</button>`).join('')}</div>
+    <input type="search" class="mv-busca" id="rc-busca" placeholder="NF, remetente, transportadora, placa, produto ou lote" value="${esc(_rc.q)}"
+      oninput="_rc.q=this.value;clearTimeout(_rc.t);_rc.t=setTimeout(()=>{renderRecebimento();const e=$('rc-busca');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},300)">`;
+  if (_rc.erro) {
+    const semTabela = /recebimento_|relation|schema cache|PGRST2/i.test(String(_rc.erro.message || _rc.erro.code || ''));
+    corpo.innerHTML = `<div class="aviso a-warn"><span class="aviso-ico">!</span><div><b>${semTabela ? 'O recebimento ainda não está no banco' : 'Não deu para carregar'}</b>
+      ${semTabela ? 'Rode o <code>sql/migracao-recebimento.sql</code> no SQL Editor do Supabase (uma vez).' : esc(_rc.erro.message || _rc.erro)}</div></div>`;
+    $('rc-kpis').innerHTML = '';
+    return;
+  }
+  if (!_rc.recs) return;
+  const desde = rcIsoDias(Number(_rc.periodo) - 1);
+  const todas = rcLinhas();
+  // No período ou ainda em aberto (aberta não some por ser antiga).
+  const vis = todas.filter(x => String(x.r.chegou_em).slice(0, 10) >= desde || ['erp', 'guardar'].includes(x.st));
+  const semCheg = rcSemChegada(todas, desde);
+  const paradas = vis.filter(x => x.parada);
+  const n = st => vis.filter(x => x.st === st).length;
+  const cart = (id, rot, v, sub, cls = '') => `<button class="mv-cart rc-cart ${cls}${_rc.filtro === id ? ' on' : ''}" onclick="rcSet('filtro','${id}')">
+    <span class="mv-cart-t">${rot}</span><b>${num(v)}</b><small>${sub}</small></button>`;
+  $('rc-kpis').innerHTML = `<div class="mv-carts">
+    ${cart('erp', 'Aguardando entrada no ERP', n('erp'), paradas.length ? `<span class="num-neg">${num(paradas.length)} parada(s) há +${RC_HORAS_PARADA} h</span>` : 'o robô marca sozinho', paradas.length ? 'rc-neg' : '')}
+    ${cart('guardar', 'Para guardar', n('guardar'), 'deu entrada, falta o drive')}
+    ${cart('guardada', 'Guardadas', n('guardada'), `nos últimos ${_rc.periodo} dias`)}
+    ${cart('semcheg', 'Entrou no ERP sem chegada', semCheg.length, 'ninguém registrou no celular', semCheg.length ? 'rc-warn' : '')}
+  </div>`;
+
+  if (_rc.filtro === 'semcheg') { corpo.innerHTML = rcHtmlSemChegada(semCheg); return; }
+  const q = _rc.q.trim().toUpperCase();
+  const f = vis.filter(x => (!_rc.filtro || x.st === _rc.filtro) && (!q || [x.r.nf, x.r.emitente, x.r.transportadora, x.r.placa, x.r.motorista,
+    ...x.itens.flatMap(i => [i.descricao, i.codigo, i.lote])].some(v => String(v || '').toUpperCase().includes(q))))
+    .sort((a, b) => (_rc.filtro ? 0 : RC_STATUS[a.st].ordem - RC_STATUS[b.st].ordem) || (b.parada - a.parada) || String(b.r.chegou_em).localeCompare(String(a.r.chegou_em)));
+  _rc.export = () => f.map(x => ({ Chegada:rcHora(x.r.chegou_em), Registrou:x.r.chegou_por || '', NF:x.r.nf, Serie:x.r.serie, Filial:x.r.filial, Remetente:x.r.emitente,
+    Transportadora:x.r.transportadora, Placa:x.r.placa, Motorista:x.r.motorista, Volumes:x.r.volumes, 'Armazém indicado':x.r.armazem,
+    'Entrada no ERP':x.erp.length ? 'sim' : 'não', 'Armazém ERP':x.arms.join(' '), 'Lançado por':[...new Set(x.erp.map(e => e.usuario).filter(Boolean))].join(', '),
+    Guardado:x.tot ? `${rcQ(x.guard)} de ${rcQ(x.tot)}` : '', Vagas:x.itens.flatMap(i => i.guardas.map(g => g.posicao)).join(' '), Situacao:RC_STATUS[x.st].rot, Obs:x.r.obs || '' }));
+  const p = fatiar('rc-lista', f, _rc.filtro + q + _rc.periodo + f.length);
+  corpo.innerHTML = `<div class="panel"><div class="panel-head"><div><div class="section-title">${_rc.filtro ? esc(RC_STATUS[_rc.filtro].rot) : 'Notas que chegaram'}</div>
+      <div class="section-note">${num(f.length)} nota(s)${_rc.filtro ? ` · <a href="#" onclick="rcSet('filtro','${_rc.filtro}');return false">ver todas</a>` : ' · as abertas primeiro'}</div></div></div>
+    <div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>Chegada</th><th>NF</th><th>Remetente</th><th>Transportadora</th><th class="num">Vol.</th><th>Entrada no ERP</th><th class="num">Guardado</th><th>Situação</th></tr></thead>
+    <tbody>${p.itens.map(x => `<tr class="rc-lin" onclick="rcAbrir(${x.r.id})">
+      <td class="mono">${rcHora(x.r.chegou_em)}<div class="sub">${esc(x.r.chegou_por || '')}</div></td>
+      <td class="mono"><b>${esc(x.r.nf)}</b>${x.r.serie ? `<span class="sub"> / ${esc(x.r.serie)}</span>` : ''}<div class="sub">${rcFil(x.r.filial)}</div></td>
+      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${esc(x.r.emitente || '—')}</div>${x.r.obs ? `<div class="sub mv-corta" title="${esc(x.r.obs)}">obs.: ${esc(x.r.obs)}</div>` : ''}</td>
+      <td><div class="mv-corta">${esc(x.r.transportadora || '—')}</div><div class="sub mono">${esc(x.r.placa || '')}</div></td>
+      <td class="num">${x.r.volumes ? num(x.r.volumes) : '—'}</td>
+      <td>${x.erp.length ? `<span class="tag t-ok">Deu entrada</span><div class="sub">${esc(x.arms.join(' · '))}${x.armDif ? ` <span class="num-neg">(indicado ${esc(x.r.armazem)})</span>` : ''}</div>`
+        : x.st === 'cancelada' ? '—' : `<span class="${x.parada ? 'num-neg' : 'num-zero'}">${x.parada ? `parada há ${num(Math.floor((Date.now() - new Date(x.r.chegou_em)) / 3600e3))} h` : 'ainda não'}</span>`}</td>
+      <td class="num">${x.tot ? `${rcQ(x.guard)} <small class="sa-un">de ${rcQ(x.tot)}</small>` : '—'}</td>
+      <td>${rcTag(x.st)}</td></tr>`).join('') || `<tr><td colspan="8" class="num-zero">${_rc.recs.length ? 'Nada com esses filtros.' : 'Nenhuma nota ainda. O conferente registra a chegada no celular (Receber).'}</td></tr>`}</tbody></table></div>
+    ${barraPag('rc-lista', p, 'nota(s)')}</div>`;
+}
+
+function rcHtmlSemChegada(ls) {
+  _rc.export = () => ls.map(x => ({ Emissao:String(x.r.emissao).slice(0, 10), NF:rcNf(x.r.nf), Filial:x.r.filial, Remetente:x.r.cli_nome, Itens:x.rs.length,
+    Lotes:[...new Set(x.rs.map(r => r.lote).filter(Boolean))].join(' '), Armazem:[...new Set(x.rs.map(r => normalizarArmazem(r.armazem)))].join(' '), 'Lançado por':x.r.usuario || '' }));
+  return `<div class="panel"><div class="panel-head"><div><div class="section-title">Entrou no ERP sem registro de chegada</div>
+    <div class="section-note">notas de entrada de PA e ME no período que ninguém registrou no celular · <a href="#" onclick="rcSet('filtro','semcheg');return false">voltar</a></div></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>NF</th><th>Remetente</th><th>Itens</th><th>Armazém</th><th>Lançado por</th></tr></thead>
+    <tbody>${ls.map(x => `<tr><td class="mono"><b>${esc(rcNf(x.r.nf))}</b><div class="sub">NF de ${rcDia(x.r.emissao)} · ${esc(filialCurta(x.r.filial))}</div></td>
+      <td>${esc(x.r.cli_nome || '—')}${x.r.cli_uf ? ` <span class="sub">${esc(x.r.cli_uf)}</span>` : ''}<div class="sub">${esc(x.r.tes_desc || '')}</div></td>
+      <td>${x.rs.map(r => `<div>${esc(r.descricao || r.codigo)} <span class="sub mono">${esc(r.lote || '')} · ${rcQ(r.quantidade)} ${esc(rcUn(r.um))}</span></div>`).join('')}</td>
+      <td class="mono">${esc([...new Set(x.rs.map(r => normalizarArmazem(r.armazem)))].join(' · '))}</td><td>${esc(x.r.usuario || x.r.usuario_import || '—')}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="num-zero">Nenhuma: toda nota de entrada do período tem a chegada registrada.</td></tr>'}</tbody></table></div></div>`;
+}
+
+/* ═══════════ DETALHE DA NOTA ═══════════ */
+function rcAbrir(id) {
+  const x = rcLinhas().find(l => String(l.r.id) === String(id));
+  if (!x) return;
+  _rc.aberto = x.r.id;
+  const r = x.r;
+  const info = (rot, v) => v ? `<div class="rc-inf"><span>${rot}</span><b>${v}</b></div>` : '';
+  $('rc-m-tit').innerHTML = `NF ${esc(r.nf)}${r.serie ? ` / ${esc(r.serie)}` : ''} · ${esc(r.emitente || 'remetente não informado')} ${rcTag(x.st)}`;
+  $('rc-m-sub').innerHTML = `${rcFil(r.filial)}${x.erp.length ? ` · lançada por ${esc([...new Set(x.erp.map(e => e.usuario || e.usuario_import).filter(Boolean))].join(', ') || '—')} · ${esc([...new Set(x.erp.map(e => e.tes_desc).filter(Boolean))].join(', '))}` : ''}`;
+  $('rc-m-corpo').innerHTML = `
+    <div class="rc-infs">
+      ${info('Chegou', `${rcHora(r.chegou_em)}${r.chegou_por ? ` · ${esc(r.chegou_por)}` : ''}`)}
+      ${info('Transportadora', esc(r.transportadora || ''))}
+      ${info('Placa · motorista', esc([r.placa, r.motorista].filter(Boolean).join(' · ')))}
+      ${info('Volumes', r.volumes ? num(r.volumes) : '')}
+      ${info('Armazém indicado', esc(r.armazem || ''))}
+      ${info('Entrada no ERP', x.erp.length ? `NF de ${rcDia(x.erp[0].emissao)} · ${esc(x.arms.join(' · '))}` : '')}
+    </div>
+    ${r.obs ? `<div class="aviso a-info"><span class="aviso-ico">i</span><div><b>Observação da chegada</b>${esc(r.obs)}</div></div>` : ''}
+    ${x.armDif ? `<div class="aviso a-warn"><span class="aviso-ico">!</span><div><b>Armazém diferente</b>O conferente indicou o ${esc(r.armazem)} e a nota entrou no ${esc(x.arms.join(' e '))}.</div></div>` : ''}
+    <div class="section-title" style="margin:14px 0 6px">Itens</div>
+    ${x.itens.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Produto</th><th>Lote</th><th>Validade</th><th>Armazém</th><th class="num">Entrou</th><th class="num">Guardado</th><th>Vagas</th></tr></thead>
+    <tbody>${x.itens.map(i => `<tr><td class="nome">${esc(i.descricao || i.codigo)}<div class="sub mono">${esc(i.codigo)}</div></td>
+      <td class="mono">${esc(i.lote || '—')}</td><td class="mono">${rcDia(i.validade)}</td><td class="mono">${esc(i.armazem)}</td>
+      <td class="num"><b>${rcQ(i.quantidade)}</b> <small class="sa-un">${esc(i.un)}</small></td>
+      <td class="num">${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}</div>` : ''}</td>
+      <td>${i.guardas.length ? i.guardas.map(g => `<span class="mono">${esc(g.posicao)}</span> <span class="sub">${rcQ(g.quantidade)} · ${esc(g.feito_por || '')} · ${rcHora(g.created_at)}</span>`).join('<br>') : '<span class="num-zero">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
+  $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>` : ''}
+    <button class="btn btn-sm" onclick="rcFechar()">Fechar</button>`;
+  abrirModal('modal-rc');
+}
+function rcFechar() { _rc.aberto = null; fecharModal('modal-rc'); }
+
+async function rcCancelar(id) {
+  const x = (_rc.recs || []).find(r => r.id === id);
+  if (!x || !confirm(`Cancelar o recebimento da NF ${x.nf}?\n\nEle sai das listas (fica no histórico como cancelado).`)) return;
+  const { error } = await sb.from('recebimento_nf').update({ cancelado:true, cancelado_por:rcQuem(), updated_at:new Date().toISOString() }).eq('id', id);
+  if (error) { toast('Não deu para cancelar: ' + error.message, 'err'); return; }
+  toast(`Recebimento da NF ${x.nf} cancelado.`, 'ok');
+  rcFechar(); carregarRecebimento(true);
+}
+function rcExportar() {
+  const dados = _rc.export ? _rc.export() : [];
+  if (!dados.length) { toast('Nada para exportar.', 'warn'); return; }
+  if (typeof XLSX === 'undefined') { toast('O exportador de Excel não carregou.', 'err'); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados), 'Recebimento');
+  XLSX.writeFile(wb, `recebimento-${rcIsoDias(0)}.xlsx`);
+}

@@ -24,11 +24,11 @@ pages/                 as 4 telas
 assets/
   js/
     comum/             usado por mais de uma tela
-                       comum.js · usuarios.js · impressao.js · identificacao.js · leitor.js · pwa.js
+                       comum.js · usuarios.js · impressao.js · identificacao.js · leitor.js · pwa.js · recebimento.js
     painel/            só do painel
-                       painel-app.js · inicio.js · saldo-mapeado.js · saldo-erp.js · inteligencia.js · analista.js · boletim.js · movimentos.js · prioridade.js
+                       painel-app.js · inicio.js · saldo-mapeado.js · saldo-erp.js · inteligencia.js · analista.js · boletim.js · movimentos.js · prioridade.js · recebimento.js
     mapa/              só do mapa: separacao.js
-    operador/          só do app do operador: fila.js
+    operador/          só do app do operador: fila.js · recebimento.js
   icons/               ícones dos apps (painel-*, operador-*, mapa-*, layout-*)
   manifests/           um manifesto de app por tela (painel, operador, mapa, layout)
 sql/                   migrações do Supabase (rodar no SQL Editor)
@@ -47,7 +47,7 @@ vercel.json            endereços e cabeçalhos da Vercel
 
 Rodar no SQL Editor, uma vez cada (todos podem rodar de novo sem estragar nada):
 `migracao-usuarios`, `migracao-identificacao`, `migracao-saldo-mapeado`, `sync-saldo-erp`, `migracao-saldo-historico`,
-`migracao-separacao`, `migracao-inteligencia`, `migracao-robo-pedido`, `migracao-movimentos`, `migracao-drive-armazem`, `migracao-lote-fabval`, `migracao-trilha`.
+`migracao-separacao`, `migracao-recebimento`, `migracao-inteligencia`, `migracao-robo-pedido`, `migracao-movimentos`, `migracao-drive-armazem`, `migracao-lote-fabval`, `migracao-trilha`.
 
 ## Robôs
 

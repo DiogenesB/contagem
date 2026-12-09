@@ -1,0 +1,144 @@
+/* ═══════════════════════════════════════════════════════════════
+   SIMBIOSE · RECEBIMENTO DE NF (comum ao painel e ao celular)
+
+   Só para conseguir guardar o produto. Fluxo de uma nota:
+     1. chegada  o conferente registra no celular (NF, filial,
+                 remetente, transportadora, placa, volumes, armazém)
+     2. entrada  a assistente lança a nota; o robô traz a nota de
+                 entrada do ERP (erp_mov) com produto, lote, quantidade,
+                 armazém e validade, pelo número da NF e pela filial
+     3. guarda   o conferente guarda cada lote numa vaga do drive-in,
+                 vendo onde o lote já está e as vagas livres do armazém
+
+   Só PA e ME. Tabelas: recebimento_nf, recebimento_guarda
+   (sql/migracao-recebimento.sql). Depende de: comum.js.
+   ═══════════════════════════════════════════════════════════════ */
+
+const RC_ARMAZENS = ['42', 'D2', '98', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
+const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depois disso: destaque
+
+/* Número de NF sem zeros e sem pontos: "000.049.546" → "49546". */
+const rcNf = v => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');
+const rcUn = u => { const x = String(u || '').trim().toUpperCase(); return x === 'LT' || x === 'LTS' ? 'L' : x === 'KGS' ? 'KG' : x; };
+const rcDia = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
+const rcHora = ts => ts ? new Date(ts).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
+const rcLote = l => String(l || '').trim().toUpperCase();
+
+/* ═══════════ ENTRADA NO ERP (erp_mov) ═══════════
+   Notas de entrada agrupadas por filial|número. Mesma NF de dois
+   remetentes diferentes na mesma filial: escolhe pelo nome. */
+function rcIndexarErp(rows) {
+  const m = new Map();
+  for (const r of rows || []) {
+    if (r.tipo_mov !== 'Entrada' || !r.nf) continue;
+    const k = `${String(r.filial || '').trim()}|${rcNf(r.nf)}`;
+    (m.get(k) || m.set(k, []).get(k)).push(r);
+  }
+  return m;
+}
+function rcErpDaNota(rec, idx) {
+  const rs = idx?.get(`${String(rec.filial || '').trim()}|${rcNf(rec.nf)}`) || [];
+  if (!rs.length) return [];
+  const clis = [...new Set(rs.map(r => r.cli_cod || r.cli_nome))];
+  if (clis.length < 2 || !rec.emitente) return rs;
+  const pal = String(rec.emitente).toUpperCase().split(/\W+/).filter(p => p.length > 3);
+  const nota = r => pal.filter(p => String(r.cli_nome || '').toUpperCase().includes(p)).length;
+  const melhor = Math.max(...rs.map(nota));
+  return melhor ? rs.filter(r => nota(r) === melhor) : rs;
+}
+
+/* Os itens a guardar: o que entrou no ERP, por código + lote + armazém,
+   com o que já foi guardado (recebimento_guarda) de cada um. */
+function rcItens(erp, guardas) {
+  const g = new Map();
+  const k = (c, l, a) => `${normalizarCodigo(c)}|${rcLote(l)}|${normalizarArmazem(a)}`;
+  for (const r of erp || []) {
+    const kk = k(r.codigo, r.lote, r.armazem);
+    const x = g.get(kk) || g.set(kk, { k:kk, codigo:normalizarCodigo(r.codigo), descricao:r.descricao, lote:rcLote(r.lote), armazem:normalizarArmazem(r.armazem),
+      un:rcUn(r.um), quantidade:0, validade:r.dt_validade || null, guardado:0, guardas:[] }).get(kk);
+    x.quantidade += Number(r.quantidade) || 0;
+  }
+  for (const gd of guardas || []) {
+    const x = g.get(k(gd.codigo, gd.lote, gd.armazem)) || [...g.values()].find(i => i.codigo === normalizarCodigo(gd.codigo) && i.lote === rcLote(gd.lote));
+    if (!x) continue;
+    x.guardado += Number(gd.quantidade) || 0;
+    x.guardas.push(gd);
+  }
+  return [...g.values()].map(x => ({ ...x, falta:Math.max(0, x.quantidade - x.guardado) }));
+}
+
+/* ═══════════ STATUS ═══════════ */
+const RC_STATUS = {
+  cancelada:  { rot:'Cancelada',                 cls:'mute', ordem:9 },
+  erp:        { rot:'Aguardando entrada no ERP', cls:'alt',  ordem:2 },
+  guardar:    { rot:'Para guardar',              cls:'info', ordem:1 },
+  guardada:   { rot:'Guardada',                  cls:'ok',   ordem:8 },
+};
+function rcStatus(rec, itens) {
+  if (rec.cancelado) return 'cancelada';
+  if (!itens?.length) return 'erp';
+  return itens.some(i => i.falta > 0.001) ? 'guardar' : 'guardada';
+}
+// Chegou há mais de RC_HORAS_PARADA e ainda não deu entrada no ERP.
+const rcParada = (rec, itens) => !rec.cancelado && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
+
+/* ═══════════ VAGAS PARA GUARDAR ═══════════
+   Armazém de cada linha: tabela drive_armazem; sem ela, a planilha de
+   11/11/2026 (a mesma do layout 3D). */
+const RC_ARM_PLANILHA = [
+  ['A2', 29, 30, '42'], ['A2', 31, 36, 'D2'],
+  ['A1', 1, 12, '42'], ['A1', 13, 14, 'D8'], ['A1', 15, 20, 'D2'], ['A1', 21, 21, '91 D7'], ['A1', 22, 25, 'D7'], ['A1', 26, 32, '94'],
+  ['B1', 1, 23, '42'], ['B1', 24, 24, 'D2'], ['B1', 25, 25, ''], ['B1', 26, 26, '94'], ['B1', 27, 28, '91'], ['B1', 29, 29, 'D4 D5 D6'], ['B1', 30, 36, 'D7'],
+  ['B2', 1, 7, 'D7'], ['B2', 8, 8, 'D5 D4'], ['B2', 9, 9, '91'], ['B2', 10, 10, '48'], ['B2', 11, 36, '42'],
+];
+let _rcRegras = null;
+async function rcRegrasLinhas() {
+  if (_rcRegras) return _rcRegras;
+  const m = new Map();
+  for (const [c, a, b, arms] of RC_ARM_PLANILHA)
+    for (let n = a; n <= b; n++) m.set(`${c}-${String(n).padStart(2, '0')}`, String(arms).split(/\s+/).filter(Boolean));
+  try {
+    const { data, error } = await sb.from('drive_armazem').select('linha, armazens');
+    if (!error) for (const r of data || []) m.set(r.linha, (r.armazens || []).map(normalizarArmazem));
+  } catch { /* fica a planilha */ }
+  return (_rcRegras = m);
+}
+// O que está ocupando cada vaga agora (mapa + contagem pendente).
+async function rcOcupacao() {
+  const campos = 'id, posicao, codigo, produto_nome, lote, armazem, quantidade';
+  const [h, l] = await Promise.all([
+    buscarTudo(() => sb.from('historico').select(campos).eq('ocupacao_ativa', true).not('posicao', 'is', null)),
+    buscarTudo(() => sb.from('lancamentos').select(campos).eq('status', 'pendente').eq('ocupacao_ativa', true).not('posicao', 'is', null)),
+  ]);
+  return [...h, ...l];
+}
+/* Sugestões para guardar um lote:
+     mesmo   vagas onde esse lote já está (o que tem e quanto)
+     linhas  linhas do armazém com vaga livre: primeiro as que já têm
+             esse lote, depois as vazias, depois as outras */
+function rcSugerir({ codigo, lote, armazem }, ocup, regras) {
+  const cod = normalizarCodigo(codigo), lt = String(lote || '').trim().toUpperCase(), arm = normalizarArmazem(armazem);
+  const porPos = new Map();
+  for (const o of ocup) (porPos.get(o.posicao) || porPos.set(o.posicao, []).get(o.posicao)).push(o);
+  const mesmo = ocup.filter(o => normalizarCodigo(o.codigo) === cod && String(o.lote || '').trim().toUpperCase() === lt)
+    .map(o => ({ pos:o.posicao, qtd:Number(o.quantidade) || 0, arm:normalizarArmazem(o.armazem) }));
+  const linhasDoLote = new Set(mesmo.map(m => linhaDaPosicao(m.pos)));
+  const linhas = [];
+  for (const pav of Object.keys(MAPA_POSICOES)) for (const di of Object.keys(MAPA_POSICOES[pav])) for (const ln of Object.keys(MAPA_POSICOES[pav][di])) {
+    const linha = `${di}-${ln}`;
+    const arms = regras.get(linha) || [];
+    if (arm && arms.length && !arms.includes(arm) && !linhasDoLote.has(linha)) continue;
+    if (arm && !arms.length && !linhasDoLote.has(linha)) continue;
+    // Andar de baixo primeiro, depois a vaga (1, 2, 3…).
+    const pos = posicoesDaLinha(pav, di, ln).sort((a, b) => { const [, , aa, al] = a.split('-').map(Number), [, , ba, bl] = b.split('-').map(Number); return aa - ba || al - bl; });
+    const livres = pos.filter(p => !porPos.has(p));
+    if (!livres.length) continue;
+    const ocupadas = pos.filter(p => porPos.has(p));
+    const outros = new Set(ocupadas.flatMap(p => porPos.get(p).map(o => `${normalizarCodigo(o.codigo)}|${String(o.lote || '').trim().toUpperCase()}`)));
+    const tipo = linhasDoLote.has(linha) ? 'lote' : !ocupadas.length ? 'vazia' : 'outra';
+    linhas.push({ linha, livres, total:pos.length, tipo, outros:outros.size, arms });
+  }
+  const ordem = { lote:0, vazia:1, outra:2 };
+  linhas.sort((a, b) => ordem[a.tipo] - ordem[b.tipo] || a.outros - b.outros || b.livres.length - a.livres.length || a.linha.localeCompare(b.linha));
+  return { mesmo, linhas };
+}
