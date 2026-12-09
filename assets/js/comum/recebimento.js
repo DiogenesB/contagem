@@ -16,6 +16,7 @@
 
 const RC_ARMAZENS = ['42', 'D2', '98', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
 const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depois disso: destaque
+const RC_INICIO = '2026-12-09';        // começo do recebimento: nota de entrada antes disso não cobra registro de chegada
 
 /* Número de NF sem zeros e sem pontos: "000.049.546" → "49546". */
 const rcNf = v => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');

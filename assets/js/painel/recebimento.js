@@ -115,7 +115,7 @@ function renderRecebimento() {
   const todas = rcLinhas();
   // No período ou ainda em aberto (aberta não some por ser antiga).
   const vis = todas.filter(x => String(x.r.chegou_em).slice(0, 10) >= desde || ['erp', 'guardar'].includes(x.st));
-  const semCheg = rcSemChegada(todas, desde);
+  const semCheg = rcSemChegada(todas, desde > RC_INICIO ? desde : RC_INICIO);
   const paradas = vis.filter(x => x.parada);
   const n = st => vis.filter(x => x.st === st).length;
   const cart = (id, rot, v, sub, cls = '') => `<button class="mv-cart rc-cart ${cls}${_rc.filtro === id ? ' on' : ''}" onclick="rcSet('filtro','${id}')">
@@ -157,7 +157,7 @@ function rcHtmlSemChegada(ls) {
   _rc.export = () => ls.map(x => ({ Emissao:String(x.r.emissao).slice(0, 10), NF:rcNf(x.r.nf), Filial:x.r.filial, Remetente:x.r.cli_nome, Itens:x.rs.length,
     Lotes:[...new Set(x.rs.map(r => r.lote).filter(Boolean))].join(' '), Armazem:[...new Set(x.rs.map(r => normalizarArmazem(r.armazem)))].join(' '), 'Lançado por':x.r.usuario || '' }));
   return `<div class="panel"><div class="panel-head"><div><div class="section-title">Entrou no ERP sem registro de chegada</div>
-    <div class="section-note">notas de entrada de PA e ME no período que ninguém registrou no celular · <a href="#" onclick="rcSet('filtro','semcheg');return false">voltar</a></div></div></div>
+    <div class="section-note">notas de entrada de PA e ME no período (a partir de ${rcDia(RC_INICIO)}, quando o recebimento começou) que ninguém registrou no celular · <a href="#" onclick="rcSet('filtro','semcheg');return false">voltar</a></div></div></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>NF</th><th>Remetente</th><th>Itens</th><th>Armazém</th><th>Lançado por</th></tr></thead>
     <tbody>${ls.map(x => `<tr><td class="mono"><b>${esc(rcNf(x.r.nf))}</b><div class="sub">NF de ${rcDia(x.r.emissao)} · ${esc(filialCurta(x.r.filial))}</div></td>
       <td>${esc(x.r.cli_nome || '—')}${x.r.cli_uf ? ` <span class="sub">${esc(x.r.cli_uf)}</span>` : ''}<div class="sub">${esc(x.r.tes_desc || '')}</div></td>
