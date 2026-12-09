@@ -614,6 +614,20 @@ td .sub { font-size:.75rem; color:var(--text-3); margin-top:2px; font-weight:400
 .an-carga[hidden] { display:none; }
 .an-carga-b { flex:1; max-width:320px; height:6px; border-radius:3px; background:var(--surface-3); overflow:hidden; }
 .an-carga-b i { display:block; height:100%; background:var(--info); transition:width .2s; }
+.rc-drop { padding:14px; margin-bottom:12px; }
+.rc-drop .drop-tit { font-size:.875rem; }
+.rc-cart.rc-neg b { color:var(--neg); }
+.rc-cart.rc-warn b { color:var(--warn); }
+.rc-lin { cursor:pointer; }
+.rc-lin:hover td { background:var(--surface-2); }
+.rc-modal { max-width:1100px; }
+.rc-infs { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px 16px; margin-bottom:12px; }
+.rc-inf { display:flex; flex-direction:column; gap:2px; font-size:.8125rem; }
+.rc-inf span { font-size:.6875rem; color:var(--text-3); text-transform:uppercase; letter-spacing:.04em; }
+.rc-inf b { font-weight:500; color:var(--text); }
+.rc-resolver { display:flex; gap:8px; align-items:flex-end; margin-top:8px; }
+.rc-resolver textarea { flex:1; min-height:44px; resize:vertical; }
+.rc-rel-l { margin:3px 0; }
 /* ═══════════ BADGES ═══════════ */
 .tag {
   display:inline-flex; align-items:center; gap:5px;
@@ -2039,6 +2053,10 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
     </button>
 
     <div class="side-label">Armazém</div>
+    <button class="nav-item" data-page="recebimento" onclick="irPara('recebimento')" title="Recebimento">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4h13v12H1z"/><path d="M14 8h4l3 3v5h-7"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="17.5" cy="18.5" r="2"/></svg>
+      <span>Recebimento</span><span class="nav-count" id="nc-recebimento">0</span>
+    </button>
     <button class="nav-item" data-page="mapa" onclick="irPara('mapa')" title="Mapa drive-in">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
       <span>Mapa drive-in</span>
@@ -2592,6 +2610,28 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 </section>
 
 <!-- ══════════════════ TRANSFERÊNCIAS ══════════════════ -->
+<section id="page-recebimento" class="page">
+  <div class="page-head com-acoes">
+    <div>
+      <h1 class="page-title">Recebimento</h1>
+      <p class="page-sub">Notas de PA e ME: o conferente registra a chegada e confere no celular, o XML entra aqui, a entrada no ERP marca sozinha e o celular guarda no drive.</p>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-sm" onclick="carregarRecebimento(true)">Atualizar</button>
+      <button class="btn btn-sm" onclick="rcExportar()">Exportar Excel</button>
+      <button class="btn btn-primary btn-sm" onclick="$('rc-file').click()">Importar XML</button>
+    </div>
+  </div>
+  <input type="file" id="rc-file" accept=".xml,text/xml,application/xml" multiple hidden onchange="rcImportarArquivos(this.files);this.value=''">
+  <div class="drop rc-drop" id="rc-drop" onclick="$('rc-file').click()">
+    <div class="drop-tit">Solte aqui os XML das notas (um ou vários)</div>
+    <div class="drop-sub">cada XML se liga à chegada registrada pelo conferente; sem chegada, a nota fica "Esperando chegar"</div>
+  </div>
+  <div id="rc-kpis"></div>
+  <div class="an-ctrl" id="rc-ctrl"></div>
+  <div id="rc-corpo"></div>
+</section>
+
 <section id="page-transferencias" class="page">
   <div class="page-head">
     <h1 class="page-title">Transferências</h1>
@@ -2918,6 +2958,17 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 </section>
 
 <!-- Usuários do sistema (só gestor) -->
+<div class="modal-bg" id="modal-rc" onclick="if(event.target===this)rcFechar()">
+  <div class="modal wide rc-modal">
+    <div class="modal-head">
+      <div class="modal-title" id="rc-m-tit">—</div>
+      <div class="modal-sub" id="rc-m-sub"></div>
+    </div>
+    <div class="modal-body" id="rc-m-corpo"></div>
+    <div class="modal-foot" id="rc-m-pe"></div>
+  </div>
+</div>
+
 <div class="modal-bg" id="modal-usuarios" onclick="if(event.target===this)fecharModal('modal-usuarios')">
   <div class="modal wide">
     <div class="modal-head">
@@ -3200,6 +3251,8 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
 <script src="/assets/js/painel/inicio.js?v=1"></script>
 <script src="/assets/js/painel/prioridade.js?v=1"></script>
+<script src="/assets/js/comum/recebimento.js?v=1"></script>
+<script src="/assets/js/painel/recebimento.js?v=1"></script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
 <script>
@@ -3554,6 +3607,7 @@ async function init() {
   ligarSugestoes();   // a trilha de alterações usa o mesmo nome do topo
 
   ligarSaldo();
+  if (typeof rcContar === 'function') rcContar();
   $('alt-busca').addEventListener('input', debounce(() => renderAlteracoes(_alteracoes), 140));
   $('alt-acao').addEventListener('change', () => renderAlteracoes(_alteracoes));
   $('alt-quem').addEventListener('change', () => renderAlteracoes(_alteracoes));
@@ -3643,6 +3697,7 @@ function irPara(pagina) {
     historico:      carregarHistorico,
     mapa:           carregarMapa,
     transferencias: carregarTransferencias,
+    recebimento:    () => { rcPrepararDrop(); return carregarRecebimento(); },
     performance:    carregarPerformance,
     acuracia:       carregarAcuracia,
     saldo:          carregarSaldoErp,

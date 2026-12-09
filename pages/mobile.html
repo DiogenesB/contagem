@@ -636,6 +636,40 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
 .login-or::before, .login-or::after { content:''; flex:1; height:1px; background:var(--border); }
 .login-or span { font-size:.68rem; color:var(--text3); font-weight:700; }
 
+/* ═══════════ RECEBIMENTO ═══════════ */
+.ro-abas { display:flex; gap:4px; background:var(--bg3); border:1px solid var(--border2); border-radius:var(--r-sm); padding:3px; margin-bottom:12px; }
+.ro-abas button { flex:1; padding:8px 4px; background:none; border:none; border-radius:var(--r-xs); color:var(--text2); font-family:var(--sans); font-size:.8rem; font-weight:600; cursor:pointer; }
+.ro-abas button.active { background:var(--bg4); color:var(--text); }
+.ro-n { display:inline-block; min-width:18px; padding:0 5px; border-radius:100px; background:var(--green-bg); color:var(--green-txt); font-size:.68rem; }
+.ro-item { background:var(--bg2); border:1px solid var(--border); border-left:3px solid var(--border2); border-radius:var(--r); padding:13px 14px; margin-bottom:10px; box-shadow:var(--sh-sm); }
+.ro-item.st-neg { border-left-color:var(--red); } .ro-item.st-warn { border-left-color:var(--amber); } .ro-item.st-info { border-left-color:var(--blue); }
+.ro-item.st-alt { border-left-color:var(--purple); } .ro-item.st-ok { border-left-color:var(--ok); }
+.ro-item > .btn { margin-top:10px; }
+.ro-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.ro-meta .li-ts { margin-top:0; }
+.ro-espera { margin-top:10px; font-size:.76rem; color:var(--amber-lt); }
+.pill.ro-pill-neg { background:var(--red-bg); color:var(--red); border:1px solid var(--red-bd); }
+.pill.ro-pill-warn { background:var(--amber-bg); color:var(--amber-lt); border:1px solid var(--amber-bd); }
+.pill.ro-pill-info { background:var(--blue-bg); color:var(--blue-lt); border:1px solid var(--blue-bd); }
+.pill.ro-pill-alt { background:var(--purple-bg); color:var(--purple); border:1px solid var(--purple-bd); }
+.pill.ro-pill-ok { background:var(--green-bg); color:var(--green-txt); border:1px solid var(--green-bd); }
+.pill.ro-pill-mute { background:var(--bg4); color:var(--text3); border:1px solid var(--border2); }
+.ro-grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.ro-ci { border:1px solid var(--border2); border-radius:var(--r-sm); padding:11px 12px; margin-bottom:9px; background:var(--bg3); }
+.ro-ci.ci-ok { border-color:var(--green-bd); background:var(--green-bg); }
+.ro-ci.ci-problema { border-color:var(--red-bd); background:var(--red-bg); }
+.ro-ci-q { font-size:.82rem; margin:6px 0 8px; }
+.ro-ci-bt { display:flex; gap:8px; }
+.ro-ci-bt .btn { flex:1; }
+.ro-ci-prob { margin-top:10px; }
+.ro-gi { display:flex; align-items:center; gap:10px; padding:10px 0 0; margin-top:10px; border-top:1px solid var(--border); }
+.ro-gi.feito { opacity:.6; }
+.ro-gi-n { font-size:.86rem; font-weight:700; }
+.ro-sec { font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text3); margin:14px 0 6px; }
+.ro-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+.ro-lin { padding:8px 0; border-bottom:1px solid var(--border); }
+.ro-vaga { cursor:pointer; font-size:.74rem; padding:5px 10px; }
+.ro-vaga.sel { background:var(--green-bg); color:var(--green-txt); border-color:var(--green); }
 /* ═══════════ TRANSFERÊNCIAS ═══════════ */
 .tf-item { background:var(--bg2); border:1px solid var(--border); border-left:3px solid var(--amber);
   border-radius:var(--r); padding:13px 14px; margin-bottom:10px; box-shadow:var(--sh-sm); }
@@ -725,6 +759,7 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
 
     <button class="btn btn-primary" onclick="switchScreen('avulsa')" style="margin-bottom:9px">+ Nova contagem</button>
     <button class="btn btn-amber" onclick="switchScreen('transferencias')">Transferências pendentes</button>
+    <button class="btn" onclick="switchScreen('recebimento')" style="margin-top:9px">Recebimento de notas</button>
   </section>
 
   <!-- ══════════ CONTAGEM ══════════ -->
@@ -808,6 +843,17 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
     <div id="tf-lista"></div>
   </section>
 
+  <!-- ══════════ RECEBIMENTO ══════════ -->
+  <section id="screen-recebimento" class="screen">
+    <div class="screen-head">
+      <div><div class="screen-title">Recebimento</div><div class="screen-sub">Notas de PA e ME</div></div>
+      <button class="btn btn-ghost btn-sm" onclick="carregarRecebimentoOp()" aria-label="Recarregar">↺</button>
+    </div>
+    <button class="btn btn-primary" onclick="roChegada()" style="margin-bottom:12px">+ Chegou uma nota</button>
+    <div class="ro-abas" id="ro-abas" role="tablist"></div>
+    <div id="ro-lista"></div>
+  </section>
+
   <!-- ══════════ HISTÓRICO ══════════ -->
   <section id="screen-historico" class="screen">
     <div class="screen-head">
@@ -876,6 +922,10 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3"/><path d="M20 16H7l3 3"/></svg>
     <span>Transferir</span>
     <span class="bn-badge" id="bn-badge-tf">0</span>
+  </button>
+  <button class="bn-item" id="bn-recebimento" onclick="switchScreen('recebimento')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4h13v12H1z"/><path d="M14 8h4l3 3v5h-7"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="17.5" cy="18.5" r="2"/></svg>
+    <span>Receber</span>
   </button>
   <button class="bn-item" id="bn-avulsa" onclick="switchScreen('avulsa')">
     <span class="bn-fab"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
@@ -1077,6 +1127,8 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/operador/fila.js?v=2"></script>
 <script src="/assets/js/comum/leitor.js?v=1"></script>
+<script src="/assets/js/comum/recebimento.js?v=1"></script>
+<script src="/assets/js/operador/recebimento.js?v=1"></script>
 <script>
 'use strict';
 
@@ -1335,6 +1387,7 @@ function switchScreen(nome) {
   if (nome === 'transferencias') carregarTransferencias();
   if (nome === 'historico')      carregarHistoricoOp();
   if (nome === 'posicoes')       carregarPosicoes();
+  if (nome === 'recebimento')    carregarRecebimentoOp();
 }
 
 /* ═══════════════════════════════════════════════════════════════
