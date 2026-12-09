@@ -3338,6 +3338,9 @@ const PAG_RENDER = {
   'mv-int-an': () => renderAnalista(),
   'mv-ent-hj': () => hjErpRender(),
   'mv-int-hj': () => hjErpRender(),
+  'mv-sai-an': () => renderAnalista(),
+  'mv-sai-hj': () => hjErpRender(),
+  'v-prio':   () => renderPrioridade(),
 };
 /* De quem é a rolagem que precisa voltar ao topo ao virar a página. */
 const PAG_ALVO = {
@@ -3346,6 +3349,7 @@ const PAG_ALVO = {
   'sa-pla':'sa-corpo', 'sa-val':'sa-corpo', 'sa-div':'sa-corpo', 'sa-reg':'sa-corpo', 'sa-par':'sa-corpo', 'sa-evo':'sa-corpo', hoje:'hj-corpo',
   'an-sai':'an-corpo', 'an-cli':'an-corpo', 'an-ent':'an-corpo', 'an-int':'an-corpo', 'an-cob':'an-corpo', 'an-lis':'an-corpo',
   'an-tes':'an-corpo', 'mv-ent-an':'an-corpo', 'mv-int-an':'an-corpo', 'mv-ent-hj':'hj-erp', 'mv-int-hj':'hj-erp',
+  'mv-sai-an':'an-corpo', 'mv-sai-hj':'hj-erp', 'v-prio':'v-prio',
 };
 
 function pagEstado(k) {
