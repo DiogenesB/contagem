@@ -116,6 +116,8 @@ function roFecharModal() { $('modal-ro')?.classList.remove('open'); }
 /* ═══════════ 1. CHEGADA ═══════════ */
 function roChegada() {
   const sugere = campo => [...new Set(_ro.recs.map(x => x[campo]).filter(Boolean))].sort().slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
+  // Clientes já digitados antes (o que não é filial do grupo).
+  const clientes = [...new Set(_ro.recs.map(x => x.emitente).filter(e => e && !RC_REMETENTES_TODOS.includes(e)))].sort().slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
   const filiais = (typeof FILIAIS !== 'undefined' ? FILIAIS : []).map(f => `<option value="${f.codigos[0]}">${esc(f.nome)}</option>`).join('');
   roModal(`
     <div class="modal-title">Chegou uma nota</div>
@@ -125,7 +127,13 @@ function roChegada() {
       <div class="field"><label for="ro-c-serie">Série <span class="opt">(opcional)</span></label><input type="text" id="ro-c-serie" inputmode="numeric"></div>
     </div>
     <div class="field"><label for="ro-c-fil">Filial que recebe *</label><select id="ro-c-fil"><option value="">Escolha…</option>${filiais}</select></div>
-    <div class="field"><label for="ro-c-emit">Remetente (quem mandou) *</label><input type="text" id="ro-c-emit" list="ro-dl-emit" autocomplete="off"><datalist id="ro-dl-emit">${sugere('emitente')}</datalist></div>
+    <div class="field"><label for="ro-c-rem">Remetente (quem mandou) *</label>
+      <select id="ro-c-rem" onchange="const c=this.value==='__cliente';$('ro-c-cli').hidden=!c;if(c)setTimeout(()=>$('ro-c-emit').focus(),50)">
+        <option value="">Escolha…</option>
+        ${RC_REMETENTES.map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map(n => `<option>${esc(n)}</option>`).join('')}</optgroup>`).join('')}
+        <option value="__cliente">Cliente (digitar o nome)</option>
+      </select></div>
+    <div class="field" id="ro-c-cli" hidden><label for="ro-c-emit">Nome do cliente *</label><input type="text" id="ro-c-emit" list="ro-dl-emit" autocomplete="off" placeholder="como está na nota"><datalist id="ro-dl-emit">${clientes}</datalist></div>
     <div class="field"><label for="ro-c-transp">Transportadora</label><input type="text" id="ro-c-transp" list="ro-dl-transp" autocomplete="off"><datalist id="ro-dl-transp">${sugere('transportadora')}</datalist></div>
     <div class="ro-grid2">
       <div class="field"><label for="ro-c-placa">Placa</label><input type="text" id="ro-c-placa" class="inp-up" autocomplete="off"></div>
@@ -140,11 +148,12 @@ function roChegada() {
 async function roSalvarChegada() {
   const nf = rcNf($('ro-c-nf').value);
   const filial = $('ro-c-fil').value;
-  const emit = $('ro-c-emit').value.trim();
+  const rem = $('ro-c-rem').value;
+  const emit = rem === '__cliente' ? $('ro-c-emit').value.trim() : rem;
   const vol = roNum($('ro-c-vol').value);
   if (!nf) { toast('Digite o número da NF.', 'err'); $('ro-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
-  if (!emit) { toast('Informe o remetente.', 'err'); $('ro-c-emit').focus(); return; }
+  if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); (rem === '__cliente' ? $('ro-c-emit') : $('ro-c-rem')).focus(); return; }
   if (Number.isNaN(vol)) { toast('Volumes: só número.', 'err'); return; }
   $('ro-c-ok').disabled = true;
   try {
