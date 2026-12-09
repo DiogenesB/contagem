@@ -194,9 +194,9 @@ function rcAbrir(id) {
     ${r.obs ? `<div class="aviso a-info"><span class="aviso-ico">i</span><div><b>Observação da chegada</b>${esc(r.obs)}</div></div>` : ''}
     ${temProb ? `<div class="aviso ${r.resolvido_em ? 'a-info' : 'a-neg'}"><span class="aviso-ico">${r.resolvido_em ? '✓' : '!'}</span><div>
       <b>${r.resolvido_em ? `Problema resolvido · ${quem(r.resolvido_em, r.resolvido_por)}` : 'Problema na conferência'}</b>
-      ${probs.map(i => `<div>• <b>${esc(i.conf_tipo || 'Problema')}</b> em ${esc(i.descricao || i.codigo)}${i.lote ? ` · lote ${esc(i.lote)}` : ''}: nota ${rcQ(i.quantidade)} ${esc(i.un || '')}${i.conf_qtd !== null && i.conf_qtd !== undefined ? `, chegou ${rcQ(i.conf_qtd)}` : ''}${i.conf_obs ? ` — ${esc(i.conf_obs)}` : ''}</div>`).join('')}
+      ${probs.map(i => `<div>• <strong>${esc(i.conf_tipo || 'Problema')}</strong> em ${esc(i.descricao || i.codigo)}${i.lote ? ` · lote ${esc(i.lote)}` : ''}: nota ${rcQ(i.quantidade)} ${esc(i.un || '')}${i.conf_qtd !== null && i.conf_qtd !== undefined ? `, chegou ${rcQ(i.conf_qtd)}` : ''}${i.conf_obs ? ` — ${esc(i.conf_obs)}` : ''}</div>`).join('')}
       ${r.conf_obs ? `<div>• ${esc(r.conf_obs)}</div>` : ''}
-      ${r.resolvido_em ? `<div style="margin-top:6px"><b>Resolução:</b> ${esc(r.resolucao || '')}</div>`
+      ${r.resolvido_em ? `<div style="margin-top:6px"><strong>Resolução:</strong> ${esc(r.resolucao || '')}</div>`
         : `<div class="rc-resolver"><textarea id="rc-resol" rows="2" placeholder="Como foi resolvido: carta de correção, nota nova, devolução, aceito com avaria…"></textarea>
            <button class="btn btn-primary btn-sm" onclick="rcResolver(${r.id})">Marcar como resolvido</button></div>`}</div></div>` : ''}
     <div class="section-title" style="margin:14px 0 6px">Itens da nota${r.xml_em ? '' : ' <span class="sub">(aparecem quando o XML for importado)</span>'}</div>
