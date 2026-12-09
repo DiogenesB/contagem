@@ -1351,7 +1351,8 @@ function mostrarApp() {
 
   if (!POSICAO_NA_CONTAGEM) $('av-campo-posicao').hidden = true;
 
-  switchScreen('home');
+  // mobile.html#recebimento abre direto na tela Receber (link para o conferente).
+  switchScreen(/^#(recebimento|receber)$/i.test(location.hash) ? 'recebimento' : 'home');
   carregarCicloAtual().then(carregarPosicoes);
   carregarReferencias();
   carregarTransferencias();
