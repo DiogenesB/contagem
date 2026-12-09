@@ -12,7 +12,7 @@
 
 const _an = { rows:null, erro:null, sync:null, periodo:'30', aba:'resumo', un:'L', met:'nfs', tipo:'', busca:'', tipoMov:'', carregado:0, tesSel:null, tesMet:'valor' };
 const AN_PERIODOS = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7', '7 dias'], ['30', '30 dias'], ['mes', 'Este mês'], ['mesant', 'Mês passado'], ['90', '90 dias']];
-const AN_ABAS = [['resumo', 'Expedição'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['internos', 'Entradas e saídas internas'], ['lista', 'Movimentos'], ['clientes', 'Clientes'], ['cobertura', 'Cobertura']];
+const AN_ABAS = [['resumo', 'Expedição'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['internos', 'Entradas e saídas internas'], ['lista', 'Movimentos'], ['clientes', 'Clientes'], ['recebimento', 'Recebimento'], ['cobertura', 'Cobertura']];
 const AN_UNS = ['L', 'KG', 'DS'];
 // A cobertura só olha os armazéns de faturamento (ARM_FATURAMENTO, comum.js: 42 e D2).
 
@@ -79,6 +79,7 @@ function anProgresso(feito, total) {
 }
 
 async function carregarAnalista(forcar = false) {
+  if (forcar) _anRc.chave = null;
   const corpo = $('an-corpo');
   if (!corpo) return;
   // Período maior entre: o escolhido + o anterior (comparação), 30 dias
@@ -266,7 +267,7 @@ function renderAnalista() {
   _an.export = () => ls.map(r => ({ Emissão:String(r.emissao).slice(0, 10), Filial:r.filial, Tipo:r.tipo_mov, 'Tipo prod.':r.tipo_prod, Código:r.codigo,
     Produto:r.descricao, Quantidade:Number(r.quantidade) || 0, UM:r.un, Lote:r.lote, Armazém:r.arm, Paletes:Number(r.paletes) || 0, Valor:Number(r.valor) || 0,
     NF:r.nf, Série:r.serie, Pedido:r.pedido, Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:r.usuario }));
-  corpo.innerHTML = (({ resumo:anResumo, saidas:anSaidas, clientes:anClientes, entradas:anEntradas, internos:anInternos, lista:anLista, cobertura:anCobertura })[_an.aba] || anResumo)(ls);
+  corpo.innerHTML = (({ resumo:anResumo, saidas:anSaidas, clientes:anClientes, entradas:anEntradas, internos:anInternos, lista:anLista, cobertura:anCobertura, recebimento:anRecebimento })[_an.aba] || anResumo)(ls);
 }
 
 function anKpi(rot, valor, pe, cls = '') {
@@ -600,6 +601,129 @@ function anCobertura() {
     <tbody>${parados.slice(0, 30).map(c => { const v = [...c.lotes].filter(l => l.val).sort((a, b) => a.val.localeCompare(b.val))[0];
       return `<tr><td class="nome">${esc(c.l.desc)}<div class="sub mono">${esc(c.l.cod)} · ${esc(filialCurta(c.l.filial))}</div></td><td class="num">${anQ(c.disp)} <small class="sa-un">${esc(c.l.un)}</small></td>
       <td class="mono">${v ? `${saData(v.val)} · ${esc(v.lote)}` : '—'}</td></tr>`; }).join('') || '<tr><td colspan="3" class="num-zero">—</td></tr>'}</tbody></table></div></div>`;
+}
+/* ── Recebimento: KPI das notas que chegaram (recebimento_nf e
+      recebimento_guarda), cruzando com as notas de entrada do ERP do
+      período (as mesmas linhas da tela, _an.rows). ── */
+const _anRc = { chave:null, dados:null, carregando:false, erro:null };
+async function anRcCarregar(de, ate, chave) {
+  _anRc.carregando = true;
+  try {
+    const fim = new Date(ate); fim.setDate(fim.getDate() + 1);
+    const recs = await buscarTudo(() => sb.from('recebimento_nf').select('*').eq('cancelado', false).gte('chegou_em', anIso(de)).lt('chegou_em', anIso(fim)));
+    const ids = recs.map(r => r.id), guardas = [];
+    for (let i = 0; i < ids.length; i += 150)
+      guardas.push(...await buscarTudo(() => sb.from('recebimento_guarda').select('*').in('rec_id', ids.slice(i, i + 150))));
+    if (chave !== anPerKey()) return;
+    _anRc.dados = { recs, guardas };
+    _anRc.chave = chave;
+    _anRc.erro = null;
+  } catch (e) { if (chave === anPerKey()) { _anRc.erro = e; _anRc.chave = chave; } }
+  finally {
+    _anRc.carregando = false;
+    if (_an.aba === 'recebimento') renderAnalista();   // se o período mudou no meio, isso já pede o novo
+  }
+}
+function anRecebimento() {
+  const { de, ate } = anJanela(_an.periodo);
+  const chave = anPerKey();
+  if (_anRc.chave !== chave) {
+    if (!_anRc.carregando) anRcCarregar(de, ate, chave);
+    return '<div class="skeleton">carregando o recebimento…</div>';
+  }
+  if (_anRc.erro) {
+    const semTabela = /recebimento_|relation|schema cache|PGRST2/i.test(String(_anRc.erro.message || _anRc.erro.code || ''));
+    return `<div class="aviso a-warn"><span class="aviso-ico">!</span><div><b>${semTabela ? 'O recebimento ainda não está no banco' : 'Não deu para carregar o recebimento'}</b>
+      ${semTabela ? 'Rode o <code>sql/migracao-recebimento.sql</code> no Supabase.' : esc(_anRc.erro.message || _anRc.erro)}</div></div>`;
+  }
+  const { recs, guardas } = _anRc.dados;
+  // Entradas do ERP: o período inteiro que a tela já tem (a nota pode ter emissão antes da chegada).
+  const idx = rcIndexarErp(_an.rows || []);
+  const gPor = new Map();
+  for (const g of guardas) (gPor.get(g.rec_id) || gPor.set(g.rec_id, []).get(g.rec_id)).push(g);
+  const ls = recs.filter(r => typeof daFilial !== 'function' || daFilial(r.filial)).map(r => {
+    const erp = rcErpDaNota(r, idx), itens = rcItens(erp, gPor.get(r.id) || []);
+    return { r, erp, itens, st:rcStatus(r, itens), t:rcTempos(r, itens), arms:[...new Set(itens.map(i => i.armazem))] };
+  });
+  // Cumprimento: notas de entrada de PA/ME no ERP no período (a partir do início do recebimento) com a chegada registrada.
+  const desde = anIso(de) > RC_INICIO ? anIso(de) : RC_INICIO;
+  const tem = new Set(ls.map(x => `${String(x.r.filial || '').trim()}|${rcNf(x.r.nf)}`));
+  const entradas = new Map();
+  for (const r of _an.rows || []) {
+    if (r.tipo_mov !== 'Entrada' || !['PA', 'ME'].includes(String(r.tipo_prod || '').trim().toUpperCase())) continue;
+    const d = String(r.emissao).slice(0, 10);
+    if (d < desde || d > anIso(ate) || (typeof daFilial === 'function' && !daFilial(r.filial))) continue;
+    entradas.set(`${String(r.filial || '').trim()}|${rcNf(r.nf)}`, r);
+  }
+  const comCheg = [...entradas.keys()].filter(k => tem.has(k)).length;
+  const pctReg = entradas.size ? comCheg / entradas.size * 100 : null;
+  const vol = ls.reduce((s, x) => s + (Number(x.r.volumes) || 0), 0);
+  const pl = ls.reduce((s, x) => s + x.erp.reduce((a, r) => a + anPl(r), 0), 0);
+  const mErp = rcMediana(ls.map(x => x.t.ateErp)), mGuard = rcMediana(ls.map(x => x.t.ateGuardar)), mTot = rcMediana(ls.map(x => x.t.total));
+  const comErp = ls.filter(x => x.t.ateErp !== null), ate24 = comErp.filter(x => x.t.ateErp <= RC_HORAS_PARADA).length;
+  const abertas = ls.filter(x => x.st === 'erp' || x.st === 'guardar');
+  const paradas = ls.filter(x => rcParada(x.r, x.itens)).length;
+  const armDif = ls.filter(x => x.r.armazem && x.arms.some(a => a !== normalizarArmazem(x.r.armazem))).length;
+  const guardadas = ls.filter(x => x.st === 'guardada').length;
+
+  const hero = (rot, valor, pe) => `<div class="an-hero"><div class="an-hero-t">${esc(rot)}</div><div class="an-hero-v">${valor}</div><div class="an-hero-p">${pe}</div></div>`;
+  const heros = `<div class="an-heros">
+    ${hero('Notas recebidas', num(ls.length), `${num(vol)} volume(s) · ${num1(pl)} palete(s) equivalente(s)`)}
+    ${hero('Chegada → entrada no ERP', rcHoras(mErp), comErp.length ? `mediana · ${num(Math.round(ate24 / comErp.length * 100))}% em até ${RC_HORAS_PARADA} h` : 'sem nota lançada ainda')}
+    ${hero('Entrada no ERP → guardado', rcHoras(mGuard), 'mediana, até a última vaga')}
+    ${hero('Chegada → guardado', rcHoras(mTot), `mediana · ${num(guardadas)} nota(s) guardada(s)`)}
+    ${hero('Chegada registrada', pctReg === null ? '—' : `${num(Math.round(pctReg))}%`, entradas.size ? `${num(comCheg)} de ${num(entradas.size)} nota(s) de entrada de PA/ME no ERP` : 'nenhuma nota de entrada no período')}
+    ${hero('Em aberto', num(abertas.length), `${num(paradas)} parada(s) há +${RC_HORAS_PARADA} h · ${num(armDif)} com armazém diferente`)}
+  </div>`;
+
+  const porDia = new Map();
+  for (const x of ls) { const d = String(x.r.chegou_em).slice(0, 10); porDia.set(d, (porDia.get(d) || 0) + 1); }
+  const pts = [];
+  for (let d = new Date(de); d <= ate; d.setDate(d.getDate() + 1)) pts.push({ d:anIso(d), v:porDia.get(anIso(d)) || 0 });
+  const grafDia = `<div class="panel"><div class="panel-head"><div><div class="section-title">Notas recebidas por dia</div>
+      <div class="section-note">chegadas registradas no celular · fim de semana mais claro</div></div></div>
+    <div class="panel-body">${anBarrasMedia(pts, 'Notas recebidas por dia', v => num(v))}</div></div>`;
+
+  const grupo = (chaveF, sub) => {
+    const g = new Map();
+    for (const x of ls) { const k = chaveF(x); if (!k) continue; (g.get(k) || g.set(k, []).get(k)).push(x); }
+    return [...g].map(([k, xs]) => ({ rot:k, v:xs.length, sub:sub(xs) })).sort((a, b) => b.v - a.v);
+  };
+  const tSub = xs => { const m = rcMediana(xs.map(x => x.t.ateErp)); return m === null ? '' : `ERP em ${rcHoras(m)}`; };
+  const transp = grupo(x => x.r.transportadora || 'não informada', tSub).slice(0, 10);
+  const remet = grupo(x => x.r.emitente || '—', tSub).slice(0, 10);
+  const quem = grupo(x => x.r.chegou_por, xs => `${num(xs.reduce((s, x) => s + (Number(x.r.volumes) || 0), 0))} volume(s)`);
+  const gQuem = new Map();
+  for (const x of ls) for (const i of x.itens) for (const g of i.guardas) { const q = g.feito_por || '—'; const o = gQuem.get(q) || gQuem.set(q, { n:0, q:0 }).get(q); o.n++; }
+  const guardou = [...gQuem].map(([k, o]) => ({ rot:k, v:o.n, sub:'guarda(s)' })).sort((a, b) => b.v - a.v);
+  const arms = grupo(x => x.arms.join(' · ') || null, () => '');
+  const bloco = (tit, nota, html) => `<div class="panel an-bloco"><div class="panel-head"><div><div class="section-title">${tit}</div><div class="section-note">${nota}</div></div></div><div class="panel-body">${html}</div></div>`;
+
+  // As mais demoradas (o que segurou o fluxo).
+  const lentas = [...ls].map(x => ({ x, h:x.t.total ?? (x.t.ateErp === null ? (Date.now() - new Date(x.r.chegou_em)) / 3600e3 : null) }))
+    .filter(o => o.h !== null).sort((a, b) => b.h - a.h).slice(0, 10);
+  _an.export = () => ls.map(x => ({ Chegada:String(x.r.chegou_em).slice(0, 16).replace('T', ' '), Registrou:x.r.chegou_por || '', NF:x.r.nf, Filial:x.r.filial,
+    Remetente:x.r.emitente, Transportadora:x.r.transportadora, Placa:x.r.placa, Volumes:x.r.volumes, 'Armazém ERP':x.arms.join(' '), Situacao:RC_STATUS[x.st].rot,
+    'Chegada→ERP (h)':x.t.ateErp === null ? '' : Math.round(x.t.ateErp * 10) / 10, 'ERP→guardado (h)':x.t.ateGuardar === null ? '' : Math.round(x.t.ateGuardar * 10) / 10,
+    'Chegada→guardado (h)':x.t.total === null ? '' : Math.round(x.t.total * 10) / 10 }));
+  if (!ls.length && !entradas.size) return heros + `<div class="empty"><div class="empty-ico">◔</div><div class="empty-tit">Nenhuma nota recebida no período</div>
+    <div class="empty-sub">O conferente registra a chegada no celular (Receber). O recebimento começou em ${saData(RC_INICIO)}.</div></div>`;
+  return heros + grafDia + `<div class="an-grade3">
+      ${bloco('Por transportadora', 'notas · mediana até o ERP', anRanking(transp, v => num(v)))}
+      ${bloco('Por remetente', 'notas · mediana até o ERP', anRanking(remet, v => num(v)))}
+      ${bloco('Armazém de entrada', 'notas, pelo ERP', anRanking(arms, v => num(v)))}
+    </div>
+    <div class="an-grade2">
+      ${bloco('Quem registrou a chegada', 'notas', anRanking(quem, v => num(v)))}
+      ${bloco('Quem guardou', 'vagas preenchidas', anRanking(guardou, v => num(v), 'Nada guardado no período.'))}
+    </div>
+    <div class="panel"><div class="panel-head"><div><div class="section-title">As que mais demoraram</div>
+      <div class="section-note">da chegada até guardar tudo (ou até agora, se ainda não deu entrada no ERP)</div></div></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>NF</th><th>Remetente</th><th>Transportadora</th><th>Chegou</th><th class="num">Até o ERP</th><th class="num">Até guardar</th><th class="num">Total</th><th>Situação</th></tr></thead>
+      <tbody>${lentas.map(({ x }) => `<tr><td class="mono"><b>${esc(x.r.nf)}</b><div class="sub">${esc(filialCurta(x.r.filial))}</div></td><td>${esc(x.r.emitente || '—')}</td><td>${esc(x.r.transportadora || '—')}</td>
+        <td class="mono">${rcHora(x.r.chegou_em)}</td><td class="num">${x.t.ateErp === null ? (x.st === 'erp' ? `<span class="num-neg">${rcHoras((Date.now() - new Date(x.r.chegou_em)) / 3600e3)}…</span>` : '—') : rcHoras(x.t.ateErp)}</td>
+        <td class="num">${rcHoras(x.t.ateGuardar)}</td><td class="num"><b>${rcHoras(x.t.total)}</b></td><td><span class="tag t-${RC_STATUS[x.st].cls}">${esc(RC_STATUS[x.st].rot)}</span></td></tr>`).join('')
+        || '<tr><td colspan="8" class="num-zero">—</td></tr>'}</tbody></table></div></div>`;
 }
 /* ── Lista ── */
 function anLista(ls) {

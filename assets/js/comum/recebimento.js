@@ -83,6 +83,31 @@ function rcStatus(rec, itens) {
 // Chegou há mais de RC_HORAS_PARADA e ainda não deu entrada no ERP.
 const rcParada = (rec, itens) => !rec.cancelado && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
 
+/* ═══════════ TEMPOS ═══════════
+   chegada   recebimento_nf.chegou_em (o conferente registrou)
+   ERP       recebimento_nf.erp_visto_em (o robô trouxe a nota lançada;
+             precisão de uma hora, ver sql/migracao-recebimento-tempo.sql)
+   guardado  a última guarda, quando a nota fica toda guardada
+   Horas corridas. Nota lançada antes de o caminhão chegar conta 0. */
+function rcTempos(rec, itens) {
+  const t = v => v ? new Date(v).getTime() : null;
+  const cheg = t(rec.chegou_em), erp = t(rec.erp_visto_em);
+  const gs = (itens || []).flatMap(i => i.guardas || []).map(g => t(g.created_at)).filter(Boolean);
+  const toda = (itens || []).length && itens.every(i => i.falta <= 0.001);
+  const fim = toda && gs.length ? Math.max(...gs) : null;
+  const h = (a, b) => a && b ? Math.max(0, (b - a) / 3600e3) : null;
+  return { ateErp:h(cheg, erp), ateGuardar:h(erp ? Math.max(erp, cheg || 0) : null, fim), total:h(cheg, fim), primeiraGuarda:gs.length ? Math.min(...gs) : null, fim };
+}
+// 0,5 → "30 min" · 5,25 → "5 h 15" · 30 → "1 d 6 h"
+function rcHoras(h) {
+  if (h === null || h === undefined || !Number.isFinite(h)) return '—';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  if (h < 24) { const m = Math.round((h % 1) * 60); return `${Math.floor(h)} h${m ? ' ' + String(m).padStart(2, '0') : ''}`; }
+  const d = Math.floor(h / 24), r = Math.round(h % 24);
+  return `${d} d${r ? ' ' + r + ' h' : ''}`;
+}
+const rcMediana = vs => { const a = vs.filter(v => v !== null && Number.isFinite(v)).sort((x, y) => x - y); if (!a.length) return null; const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+
 /* ═══════════ VAGAS PARA GUARDAR ═══════════
    Armazém de cada linha: tabela drive_armazem; sem ela, a planilha de
    11/11/2026 (a mesma do layout 3D). */
