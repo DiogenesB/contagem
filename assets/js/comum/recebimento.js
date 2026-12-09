@@ -19,19 +19,15 @@ const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depoi
 const RC_INICIO = '2026-12-09';        // começo do recebimento: nota de entrada antes disso não cobra registro de chegada
 
 /* Remetentes do grupo, para o conferente escolher em vez de digitar
-   (lista M0_FILIAL do ERP, dez/2026). Simbiose e Bioma na mesma cidade
-   viram uma opção só. Cliente é digitado. */
+   (lista M0_FILIAL do ERP, dez/2026). Simbiose, Bioma e Biagro na mesma
+   cidade viram uma opção só. Cliente é digitado. */
 const RC_REMETENTES = [
-  ['Simbiose/Bioma', [
-    'Simbiose/Bioma Balsas MA', 'Simbiose/Bioma Balsas MA II', 'Simbiose/Bioma Campo Mourão PR', 'Simbiose/Bioma Canarana MT',
-    'Simbiose/Bioma Cruz Alta RS', 'Simbiose/Bioma Dourados MS', 'Simbiose/Bioma Dourados MS II', 'Simbiose/Bioma Lucas do Rio Verde MT',
-    'Simbiose/Bioma Luís Eduardo Magalhães BA', 'Simbiose/Bioma Porto Nacional TO', 'Simbiose/Bioma Ribeirão Preto SP', 'Simbiose/Bioma Rio Verde GO',
-    'Simbiose/Bioma Uberlândia MG', 'Simbiose/Bioma Vilhena RO',
-    'Simbiose Cambé PR', 'Bioma Curitiba PR', 'Bioma Fazenda Rio Grande PR',
-  ]],
-  ['Biagro', [
-    'Biagro Balsas MA', 'Biagro Balsas MA II', 'Biagro Cambé PR', 'Biagro Canarana MT', 'Biagro Cruz Alta RS', 'Biagro Lucas do Rio Verde MT',
-    'Biagro Luís Eduardo Magalhães BA', 'Biagro Porto Nacional TO', 'Biagro Rio Verde GO', 'Biagro Uberlândia MG', 'Biagro Vilhena RO',
+  ['Filiais', [
+    'Simbiose/Bioma/Biagro Balsas MA', 'Simbiose/Bioma/Biagro Balsas MA II', 'Simbiose/Biagro Cambé PR', 'Simbiose/Bioma Campo Mourão PR',
+    'Simbiose/Bioma/Biagro Canarana MT', 'Simbiose/Bioma/Biagro Cruz Alta RS', 'Bioma Curitiba PR', 'Simbiose/Bioma Dourados MS',
+    'Simbiose/Bioma Dourados MS II', 'Bioma Fazenda Rio Grande PR', 'Simbiose/Bioma/Biagro Lucas do Rio Verde MT',
+    'Simbiose/Bioma/Biagro Luís Eduardo Magalhães BA', 'Simbiose/Bioma/Biagro Porto Nacional TO', 'Simbiose/Bioma Ribeirão Preto SP',
+    'Simbiose/Bioma/Biagro Rio Verde GO', 'Simbiose/Bioma/Biagro Uberlândia MG', 'Simbiose/Bioma/Biagro Vilhena RO',
   ]],
   ['Outras do grupo', [
     'Bio Grass Sementes Rio Verde GO', 'CL Biofer Ponta Grossa PR', 'CL Demeter Paragominas PA', 'CL Focal Varginha MG',
