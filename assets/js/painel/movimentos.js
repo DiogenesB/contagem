@@ -24,8 +24,8 @@
    ═══════════════════════════════════════════════════════════════ */
 
 const _mv = {
-  hj:{ ent:{ arm:'', tes:'', q:'' }, int:{ modo:'todas', arm:'', usu:'', q:'' } },
-  an:{ ent:{ arm:'', tes:'', q:'' }, int:{ modo:'todas', arm:'', usu:'', q:'' } },
+  hj:{ ent:{ arm:'', tes:'', q:'' }, sai:{ arm:'', tes:'', q:'' }, int:{ modo:'todas', arm:'', usu:'', q:'' } },
+  an:{ ent:{ arm:'', tes:'', q:'' }, sai:{ arm:'', tes:'', q:'' }, int:{ modo:'todas', arm:'', usu:'', q:'' } },
 };
 // Armazéns na ordem em que o galpão pensa: venda, faturamento, quarentena, o resto.
 const MV_ORDEM = ['42', 'D2', '98', 'D6', '91', '94', 'D5', 'D4', 'D7', '48', 'D8', '49', '85', '96', '88', 'D3', 'CE'];
@@ -277,6 +277,47 @@ function mvEntradas(rows, esc_, rr, titulo = 'Entradas') {
       <td class="num">${Number(r.valor) ? anR(r.valor) : '—'}</td><td><div class="mv-corta" title="${esc(r.cli_nome || '')}">${esc(r.cli_nome || '—')}</div><div class="sub mv-corta">${esc(r.tes_desc || '')}</div></td><td>${esc(mvQem(r) || '—')}</td></tr>`).join('')
       || `<tr><td colspan="11" class="num-zero">Nada com esses filtros.</td></tr>`}</tbody></table></div>
     ${barraPag(`mv-ent-${esc_}`, p, 'item(ns)')}</div>${(mvLoteDepois(p.itens.map(r => [r.codigo, r.lote]), rr), '')}`;
+}
+
+/* ═══════════ SAÍDAS ═══════════
+   Notas de saída item a item, no mesmo jeito das entradas: de qual
+   armazém saiu, tipo (TES), NF e pedido, lote com fabricação e
+   validade, cliente e UF, quem lançou. */
+function mvSaidasFiltradas(rows, esc_) {
+  const st = _mv[esc_].sai, q = st.q.trim().toUpperCase();
+  return rows.filter(r => r.tipo_mov === 'Saída' && (!st.arm || r.arm === st.arm) && (!st.tes || (r.tes_desc || '(sem TES)') === st.tes)
+    && mvBusca(q, r.codigo, r.descricao, r.lote, r.nf, r.pedido, r.cli_nome, r.cli_uf, mvQem(r)));
+}
+function mvSaidas(rows, esc_, rr, titulo = 'Saídas') {
+  const st = _mv[esc_].sai;
+  const sai = rows.filter(r => r.tipo_mov === 'Saída');
+  const porArm = new Map(), porTes = new Map();
+  for (const r of sai) { (porArm.get(r.arm) || porArm.set(r.arm, []).get(r.arm)).push(r); const t = r.tes_desc || '(sem TES)'; (porTes.get(t) || porTes.set(t, []).get(t)).push(r); }
+  const f = mvSaidasFiltradas(rows, esc_);
+  const nfs = new Set(f.map(r => `${r.filial}|${r.nf}|${r.serie}`));
+  const peds = new Set(f.map(r => r.pedido).filter(Boolean));
+  const clis = new Set(f.map(r => r.cli_cod ? `${r.cli_cod}|${r.cli_loja || ''}` : r.cli_nome).filter(Boolean));
+  const valor = f.reduce((a, r) => a + (Number(r.valor) || 0), 0);
+  const pl = f.reduce((a, r) => a + (typeof anPl === 'function' ? anPl(r) : Number(r.paletes) || 0), 0);
+  const ordem = [...f].sort((a, b) => String(b.emissao).localeCompare(String(a.emissao)) || String(a.nf).localeCompare(String(b.nf)) || String(a.descricao).localeCompare(String(b.descricao)));
+  const p = fatiar(`mv-sai-${esc_}`, ordem, JSON.stringify(st) + ordem.length);
+  const cartArm = [...porArm].sort((a, b) => mvOrdemArm(a[0], b[0])).map(([a, rs]) => `<button class="mv-cart${st.arm === a ? ' on' : ''}" onclick="${mvSetAttr(esc_, 'sai', 'arm', a, rr)}">
+      <span class="mv-cart-t">Saiu do ${mvArmTxt(a)}</span><b>${num(new Set(rs.map(r => `${r.filial}|${r.nf}|${r.serie}`)).size)} nota(s) · ${num(rs.length)} item(ns)</b><small>${mvQtdTxt(mvSomaUn(rs))}</small></button>`).join('');
+  const chipsTes = [...porTes].sort((a, b) => b[1].length - a[1].length).map(([t, rs]) => `<button class="mv-chip${st.tes === t ? ' on' : ''}" onclick="${mvSetAttr(esc_, 'sai', 'tes', t, rr)}">${esc(t)} <span>${num(rs.length)}</span></button>`).join('');
+  if (!sai.length) return `<div class="panel"><div class="empty"><div class="empty-ico">◔</div><div class="empty-tit">Nenhuma nota de saída</div><div class="empty-sub">${esc_ === 'hj' ? 'Neste dia o ERP não registrou saída.' : 'Nenhuma saída no período.'}</div></div></div>`;
+  return `<div class="mv-carts">${cartArm}</div>
+  <div class="panel"><div class="panel-head"><div><div class="section-title">${esc(titulo)}</div>
+      <div class="section-note">${num(nfs.size)} nota(s) · ${num(peds.size)} pedido(s) · ${num(f.length)} item(ns) · ${num(clis.size)} cliente(s) · ${mvQtdTxt(mvSomaUn(f))}${pl ? ` · ${num1(pl)} palete(s)` : ''}${valor ? ` · ${anR(valor)}` : ''}</div></div>
+      ${mvBuscaInput(esc_, 'sai', rr, 'Produto, lote, NF, pedido, cliente, UF')}</div>
+    <div class="mv-filtro"><span>Tipo (TES)</span><div class="mv-chips">${chipsTes}</div>${st.arm || st.tes || st.q ? `<button class="btn btn-sm btn-ghost" onclick="_mv['${esc_}'].sai={arm:'',tes:'',q:''};${rr === 'an' ? 'renderAnalista()' : 'hjErpRender()'}">Limpar filtros</button>` : ''}</div>
+    <div class="tbl-wrap"><table class="tbl mv-tbl"><thead><tr>${esc_ === 'an' ? '<th>Data</th>' : ''}<th>NF · pedido</th><th>Produto</th><th>Lote</th><th>Fabricação / validade</th><th>Armazém</th><th class="num">Quantidade</th><th class="num">Paletes</th><th class="num">Valor</th><th>Cliente · TES</th><th>Quem lançou</th></tr></thead>
+    <tbody>${p.itens.map(r => `<tr>${esc_ === 'an' ? `<td class="mono">${saData(String(r.emissao).slice(0, 10))}</td>` : ''}<td class="mono"><b>${esc(r.nf || '—')}</b>${r.serie ? `<span class="sub"> / ${esc(r.serie)}</span>` : ''}${r.pedido ? `<div class="sub">pedido ${esc(r.pedido)}</div>` : ''}</td>
+      <td class="nome">${esc(r.descricao || r.codigo)}<div class="sub mono">${esc(r.codigo)}${r.tipo_prod ? ' · ' + esc(r.tipo_prod) : ''} · ${esc(filialCurta(r.filial))}</div></td>
+      <td>${mvLoteBt(r.codigo, r.lote)}</td><td class="mono">${mvFabVal(r.codigo, r.lote, r.dt_validade, r.emissao, r.dt_fabricacao)}</td><td>${mvArmTxt(r.arm)}</td>
+      <td class="num"><b>${anQ(r.quantidade)}</b> <small class="sa-un">${esc(r.un)}</small></td><td class="num">${Number(r.paletes) ? num1(typeof anPl === 'function' ? anPl(r) : r.paletes) : '—'}</td>
+      <td class="num">${Number(r.valor) ? anR(r.valor) : '—'}</td><td><div class="mv-corta" title="${esc(r.cli_nome || '')}">${esc(r.cli_nome || '—')}${r.cli_uf ? ` <span class="sub">${esc(r.cli_uf)}</span>` : ''}</div><div class="sub mv-corta">${esc(r.tes_desc || '')}</div></td><td>${esc(mvQem(r) || '—')}</td></tr>`).join('')
+      || `<tr><td colspan="11" class="num-zero">Nada com esses filtros.</td></tr>`}</tbody></table></div>
+    ${barraPag(`mv-sai-${esc_}`, p, 'item(ns)')}</div>${(mvLoteDepois(p.itens.map(r => [r.codigo, r.lote]), rr), '')}`;
 }
 
 /* ═══════════ INTERNOS ═══════════ */

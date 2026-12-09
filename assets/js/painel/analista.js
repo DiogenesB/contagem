@@ -486,7 +486,8 @@ function anDestaques(ls, sai, o) {
 
 /* ── Saídas ── */
 function anSaidas(ls) {
-  const sai = ls.filter(r => r.tipo_mov === 'Saída');
+  // Detalhe item a item (com os filtros de armazém, TES e busca) e, embaixo, os resumos dos mesmos itens.
+  const sai = mvSaidasFiltradas(ls, 'an');
   const porTes = new Map();
   for (const r of sai) { const k = r.tes_desc || '(sem TES)'; (porTes.get(k) || porTes.set(k, []).get(k)).push(r); }
   const tes = [...porTes].map(([k, rs]) => ({ k, o:anSoma(rs) })).sort((a, b) => b.o.nfs.size - a.o.nfs.size);
@@ -496,10 +497,16 @@ function anSaidas(ls) {
   const prods = [...porProd.values()].map(rs => ({ r:rs[0], o:anSoma(rs) })).sort((a, b) => (b.o.q[b.r.un] || 0) / (totU[b.r.un] || 1) - (a.o.q[a.r.un] || 0) / (totU[a.r.un] || 1));
   const p = fatiar('an-sai', prods, anPerKey() + _an.tipo + prods.length);
   const colsU = u => AN_UNS.map(x => `<td class="num">${u.q[x] ? anQ(u.q[x]) : '<span class="num-zero">—</span>'}</td>`).join('');
-  return `<div class="panel"><div class="panel-head"><div><div class="section-title">Saídas por tipo</div><div class="section-note">pela TES da nota</div></div></div>
+  // Exportar Excel nesta aba: as saídas filtradas, item a item.
+  _an.export = () => sai.map(r => { const i = typeof mvLoteInfo === 'function' ? mvLoteInfo(r.codigo, r.lote) : null;
+    return { Emissão:String(r.emissao).slice(0, 10), NF:r.nf, Série:r.serie, Pedido:r.pedido, Filial:r.filial, Código:r.codigo, Produto:r.descricao, 'Tipo prod.':r.tipo_prod,
+      Lote:r.lote, Fabricação:r.dt_fabricacao || i?.fab || '', Validade:r.dt_validade || i?.val || '', Armazém:r.arm, Quantidade:Number(r.quantidade) || 0, UM:r.un,
+      Paletes:Math.round(anPl(r) * 10) / 10, Valor:Number(r.valor) || 0, Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:mvQem(r) }; });
+  return `${mvSaidas(ls, 'an', 'an', 'Notas de saída')}
+  <div class="panel"><div class="panel-head"><div><div class="section-title">Saídas por tipo</div><div class="section-note">pela TES da nota${_mv.an.sai.arm || _mv.an.sai.tes || _mv.an.sai.q ? ' · com os filtros de cima' : ''}</div></div></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tipo</th><th class="num">Notas</th><th class="num">Pedidos</th>${AN_UNS.map(u => `<th class="num">${u}</th>`).join('')}<th class="num">Paletes</th><th class="num">Valor</th></tr></thead>
     <tbody>${tes.map(x => `<tr><td>${esc(x.k)}</td><td class="num">${num(x.o.nfs.size)}</td><td class="num">${num(x.o.peds.size)}</td>${colsU(x.o)}<td class="num">${num1(x.o.pl)}</td><td class="num">${anR(x.o.valor)}</td></tr>`).join('') || '<tr><td colspan="8" class="num-zero">Nenhuma saída no período.</td></tr>'}</tbody></table></div></div>
-  <div class="panel"><div class="panel-head"><div><div class="section-title">Produtos que mais saíram</div><div class="section-note">ordenados pela fatia do volume da unidade deles</div></div>
+  <div class="panel"><div class="panel-head"><div><div class="section-title">Produtos que mais saíram</div><div class="section-note">ordenados pela fatia do volume da unidade deles${_mv.an.sai.arm || _mv.an.sai.tes || _mv.an.sai.q ? ' · com os filtros de cima' : ''}</div></div>
     <button class="btn btn-sm" onclick="anExportar()">Exportar Excel</button></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Produto</th><th>Filial</th><th class="num">Quantidade</th><th class="num">% da unidade</th><th class="num">Notas</th><th class="num">Clientes</th><th class="num">Paletes</th><th class="num">Valor</th></tr></thead>
     <tbody>${p.itens.map(x => { const q = x.o.q[x.r.un] || 0; return `<tr><td class="nome">${esc(x.r.descricao || x.r.codigo)}<div class="sub mono">${esc(x.r.codigo)} · ${esc(x.r.tipo_prod || '')}</div></td>
