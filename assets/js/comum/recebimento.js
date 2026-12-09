@@ -1,107 +1,28 @@
 /* ═══════════════════════════════════════════════════════════════
    SIMBIOSE · RECEBIMENTO DE NF (comum ao painel e ao celular)
 
-   Fluxo de uma nota:
-     1. chegada     o conferente registra no celular (NF, filial,
-                    remetente, transportadora, placa, volumes)
-     2. XML         gestor ou assistente importa no painel: itens com
-                    lote, fabricação, validade e quantidade
-     3. conferência o conferente marca cada item ok ou problema
-     4. entrada     o robô traz a nota de entrada do ERP (erp_mov) e
-                    o sistema compara com o XML, lote por lote
-     5. guarda      o conferente guarda cada lote numa vaga do drive-in
+   Só para conseguir guardar o produto. Fluxo de uma nota:
+     1. chegada  o conferente registra no celular (NF, filial,
+                 remetente, transportadora, placa, volumes, armazém)
+     2. entrada  a assistente lança a nota; o robô traz a nota de
+                 entrada do ERP (erp_mov) com produto, lote, quantidade,
+                 armazém e validade, pelo número da NF e pela filial
+     3. guarda   o conferente guarda cada lote numa vaga do drive-in,
+                 vendo onde o lote já está e as vagas livres do armazém
 
-   Problema na conferência fica em destaque no painel até o gestor ou
-   o assistente resolver. Só PA e ME.
-
-   Tabelas: recebimento_nf, recebimento_item (sql/migracao-recebimento.sql).
-   Depende de: comum.js.
+   Só PA e ME. Tabelas: recebimento_nf, recebimento_guarda
+   (sql/migracao-recebimento.sql). Depende de: comum.js.
    ═══════════════════════════════════════════════════════════════ */
 
-const RC_TIPOS_PROBLEMA = ['Falta', 'Sobra', 'Avaria', 'Lote diferente', 'Validade diferente', 'Produto trocado', 'Outro'];
 const RC_ARMAZENS = ['42', 'D2', '98', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
 const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depois disso: destaque
-// CNPJ do destinatário → filial (o que não estiver aqui vai pelo nome).
-const RC_CNPJ_FILIAL = { '08879643000169':'010001' };
 
 /* Número de NF sem zeros e sem pontos: "000.049.546" → "49546". */
 const rcNf = v => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');
 const rcUn = u => { const x = String(u || '').trim().toUpperCase(); return x === 'LT' || x === 'LTS' ? 'L' : x === 'KGS' ? 'KG' : x; };
-const rcNum = v => Number(String(v ?? '').trim()) || 0;
 const rcDia = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
 const rcHora = ts => ts ? new Date(ts).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
-
-/* ═══════════ XML DA NF-e ═══════════ */
-function rcLerXml(texto) {
-  const doc = new DOMParser().parseFromString(texto, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length) throw new Error('o arquivo não é um XML válido');
-  const um = (pai, tag) => pai?.getElementsByTagName(tag)?.[0] || null;
-  const txt = (pai, tag) => (um(pai, tag)?.textContent || '').trim();
-  const inf = um(doc, 'infNFe');
-  if (!inf) throw new Error('não é o XML de uma NF-e (falta infNFe)');
-  const ide = um(inf, 'ide'), emit = um(inf, 'emit'), dest = um(inf, 'dest'), transp = um(inf, 'transp');
-  const chave = (txt(doc, 'chNFe') || String(inf.getAttribute('Id') || '').replace(/^NFe/, '')).replace(/\D/g, '');
-  const adic = txt(inf, 'infCpl');
-  const pedido = (adic.match(/pedido(?:\s+de\s+venda)?\s*:?\s*(\d{4,})/i) || [])[1] || '';
-  const itens = [];
-  for (const det of inf.getElementsByTagName('det')) {
-    const prod = um(det, 'prod');
-    const base = {
-      n_item:     Number(det.getAttribute('nItem')) || itens.length + 1,
-      codigo:     txt(prod, 'cProd'),
-      descricao:  txt(prod, 'xProd'),
-      un:         rcUn(txt(prod, 'uCom')),
-      quantidade: rcNum(txt(prod, 'qCom')),
-      valor:      rcNum(txt(prod, 'vProd')),
-    };
-    const rastros = [...prod.getElementsByTagName('rastro')];
-    if (rastros.length) {
-      // Um item com dois lotes vira duas linhas (a quantidade de cada lote).
-      for (const r of rastros) itens.push({ ...base,
-        quantidade: rcNum(txt(r, 'qLote')) || base.quantidade,
-        valor:      rastros.length > 1 ? null : base.valor,
-        lote:       txt(r, 'nLote').toUpperCase(),
-        dt_fabricacao: txt(r, 'dFab') || null,
-        dt_validade:   txt(r, 'dVal') || null });
-    } else {
-      // Sem <rastro>: tenta o "Lote: …" das informações do produto.
-      const ad = txt(det, 'infAdProd');
-      const lote = (ad.match(/lote\s*:?\s*([A-Z0-9][\w\-\/.]*)/i) || [])[1] || '';
-      const br = re => { const m = ad.match(re); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
-      itens.push({ ...base, lote:lote.toUpperCase(),
-        dt_fabricacao: br(/fabr?\.?\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/i),
-        dt_validade:   br(/valid(?:ade)?\.?\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/i) });
-    }
-  }
-  const vol = um(transp, 'vol');
-  const destCnpj = txt(dest, 'CNPJ') || txt(dest, 'CPF');
-  const destNome = txt(dest, 'xNome'), destMun = txt(um(dest, 'enderDest'), 'xMun');
-  let filial = RC_CNPJ_FILIAL[destCnpj] || null;
-  if (!filial && typeof resolverFilial === 'function') {
-    const f = resolverFilial(destNome) || resolverFilial(txt(dest, 'xFant'));
-    filial = f?.codigos?.[0] || null;
-  }
-  return {
-    nf:             rcNf(txt(ide, 'nNF')),
-    serie:          txt(ide, 'serie'),
-    chave:          chave || null,
-    natureza:       txt(ide, 'natOp'),
-    emissao:        txt(ide, 'dhEmi') || txt(ide, 'dEmi') || null,
-    emitente_cnpj:  txt(emit, 'CNPJ') || txt(emit, 'CPF'),
-    emitente:       txt(emit, 'xFant') || txt(emit, 'xNome'),
-    dest_cnpj:      destCnpj, dest_nome:destNome, dest_mun:destMun,
-    filial,
-    forCruzAlta:    !destMun || /CRUZ ALTA/i.test(destMun),
-    transportadora: txt(um(transp, 'transporta'), 'xNome'),
-    placa:          (txt(um(transp, 'veicTransp'), 'placa') || '').toUpperCase(),
-    volumes:        rcNum(txt(vol, 'qVol')) || null,
-    especie:        txt(vol, 'esp'),
-    peso:           rcNum(txt(vol, 'pesoB')) || rcNum(txt(vol, 'pesoL')) || null,
-    valor:          rcNum(txt(um(inf, 'ICMSTot'), 'vNF')) || null,
-    pedido_ref:     pedido,
-    itens,
-  };
-}
+const rcLote = l => String(l || '').trim().toUpperCase();
 
 /* ═══════════ ENTRADA NO ERP (erp_mov) ═══════════
    Notas de entrada agrupadas por filial|número. Mesma NF de dois
@@ -120,66 +41,46 @@ function rcErpDaNota(rec, idx) {
   if (!rs.length) return [];
   const clis = [...new Set(rs.map(r => r.cli_cod || r.cli_nome))];
   if (clis.length < 2 || !rec.emitente) return rs;
-  // Mais de um remetente com o mesmo número: fica com o de nome parecido.
   const pal = String(rec.emitente).toUpperCase().split(/\W+/).filter(p => p.length > 3);
   const nota = r => pal.filter(p => String(r.cli_nome || '').toUpperCase().includes(p)).length;
   const melhor = Math.max(...rs.map(nota));
   return melhor ? rs.filter(r => nota(r) === melhor) : rs;
 }
 
-/* XML × ERP, lote por lote (sem lote, pelo código). */
-function rcComparar(itens, erp) {
-  const k = x => x.lote ? `L|${String(x.lote).trim().toUpperCase()}` : `C|${normalizarCodigo(x.codigo)}`;
+/* Os itens a guardar: o que entrou no ERP, por código + lote + armazém,
+   com o que já foi guardado (recebimento_guarda) de cada um. */
+function rcItens(erp, guardas) {
   const g = new Map();
-  for (const it of itens || []) {
-    const x = g.get(k(it)) || g.set(k(it), { lote:it.lote, desc:it.descricao, xml:0, unX:it.un, erp:0, unE:'', arms:new Set(), codigo:null }).get(k(it));
-    x.xml += Number(it.quantidade) || 0;
-  }
+  const k = (c, l, a) => `${normalizarCodigo(c)}|${rcLote(l)}|${normalizarArmazem(a)}`;
   for (const r of erp || []) {
-    const x = g.get(k(r)) || g.set(k(r), { lote:r.lote, desc:r.descricao, xml:0, unX:'', erp:0, unE:'', arms:new Set(), codigo:null }).get(k(r));
-    x.erp += Number(r.quantidade) || 0;
-    x.unE = rcUn(r.um); x.codigo = normalizarCodigo(r.codigo);
-    if (r.armazem) x.arms.add(normalizarArmazem(r.armazem));
-    if (!x.desc) x.desc = r.descricao;
+    const kk = k(r.codigo, r.lote, r.armazem);
+    const x = g.get(kk) || g.set(kk, { k:kk, codigo:normalizarCodigo(r.codigo), descricao:r.descricao, lote:rcLote(r.lote), armazem:normalizarArmazem(r.armazem),
+      un:rcUn(r.um), quantidade:0, validade:r.dt_validade || null, guardado:0, guardas:[] }).get(kk);
+    x.quantidade += Number(r.quantidade) || 0;
   }
-  return [...g.values()].map(x => {
-    let sit = 'ok';
-    if (!x.erp) sit = 'falta-erp';
-    else if (!x.xml) sit = 'so-erp';
-    else if (x.unX && x.unE && x.unX !== x.unE) sit = 'unidade';
-    else if (Math.abs(x.xml - x.erp) > 0.001) sit = 'qtd';
-    return { ...x, arms:[...x.arms], sit };
-  });
+  for (const gd of guardas || []) {
+    const x = g.get(k(gd.codigo, gd.lote, gd.armazem)) || [...g.values()].find(i => i.codigo === normalizarCodigo(gd.codigo) && i.lote === rcLote(gd.lote));
+    if (!x) continue;
+    x.guardado += Number(gd.quantidade) || 0;
+    x.guardas.push(gd);
+  }
+  return [...g.values()].map(x => ({ ...x, falta:Math.max(0, x.quantidade - x.guardado) }));
 }
-const RC_SIT_TXT = {
-  'ok':'bate', 'falta-erp':'não entrou no ERP', 'so-erp':'entrou no ERP e não está no XML',
-  'unidade':'unidade diferente', 'qtd':'quantidade diferente',
-};
 
 /* ═══════════ STATUS ═══════════ */
 const RC_STATUS = {
-  cancelada:  { rot:'Cancelada',               cls:'mute', ordem:9 },
-  esperando:  { rot:'Esperando chegar',        cls:'mute', ordem:7 },
-  semxml:     { rot:'Falta o XML',             cls:'warn', ordem:2 },
-  conferir:   { rot:'Falta conferir',          cls:'info', ordem:3 },
-  problema:   { rot:'Com problema',            cls:'neg',  ordem:1 },
-  erp:        { rot:'Aguardando entrada no ERP', cls:'alt', ordem:4 },
-  guardar:    { rot:'Para guardar',            cls:'info', ordem:5 },
-  guardada:   { rot:'Guardada',                cls:'ok',   ordem:8 },
+  cancelada:  { rot:'Cancelada',                 cls:'mute', ordem:9 },
+  erp:        { rot:'Aguardando entrada no ERP', cls:'alt',  ordem:2 },
+  guardar:    { rot:'Para guardar',              cls:'info', ordem:1 },
+  guardada:   { rot:'Guardada',                  cls:'ok',   ordem:8 },
 };
-function rcStatus(rec, itens, erp) {
+function rcStatus(rec, itens) {
   if (rec.cancelado) return 'cancelada';
-  if (rec.conferencia === 'problema' && !rec.resolvido_em) return 'problema';
-  if (!rec.chegou_em) return 'esperando';
-  if (!rec.xml_em) return 'semxml';
-  if (!rec.conferencia) return 'conferir';
-  if (!erp?.length) return 'erp';
-  const total = (itens || []).reduce((s, i) => s + (Number(i.quantidade) || 0), 0);
-  const guard = (itens || []).reduce((s, i) => s + (Number(i.guardado) || 0), 0);
-  return total > 0 && guard + 0.001 < total ? 'guardar' : 'guardada';
+  if (!itens?.length) return 'erp';
+  return itens.some(i => i.falta > 0.001) ? 'guardar' : 'guardada';
 }
 // Chegou há mais de RC_HORAS_PARADA e ainda não deu entrada no ERP.
-const rcParada = (rec, erp) => !rec.cancelado && rec.chegou_em && !erp?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
+const rcParada = (rec, itens) => !rec.cancelado && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
 
 /* ═══════════ VAGAS PARA GUARDAR ═══════════
    Armazém de cada linha: tabela drive_armazem; sem ela, a planilha de
