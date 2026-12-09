@@ -598,6 +598,22 @@ td .sub { font-size:.75rem; color:var(--text-3); margin-top:2px; font-weight:400
 .num-neg   { color:var(--neg); }
 .num-zero  { color:var(--text-3); }
 
+.arm-esc { margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--surface); }
+.arm-esc-cab { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; font-size:.8125rem; }
+.arm-esc-bt { display:flex; gap:4px; flex-wrap:wrap; }
+.arm-esc-lista { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:6px; }
+.arm-esc-it { display:grid; grid-template-columns:auto auto 1fr; grid-template-rows:auto auto; column-gap:8px; align-items:center; padding:7px 10px;
+  border:1px solid var(--line); border-radius:8px; cursor:pointer; font-size:.75rem; color:var(--text-2); background:var(--surface-2); }
+.arm-esc-it input { grid-row:1 / 3; margin:0; }
+.arm-esc-it b { font-size:.8125rem; color:var(--text); }
+.arm-esc-it span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.arm-esc-it small { grid-column:2 / 4; color:var(--text-3); }
+.arm-esc-it.on { border-color:var(--accent, var(--info)); background:var(--surface); }
+.arm-esc-tot { margin-top:10px; font-size:.8125rem; color:var(--text-2); }
+.an-carga { display:flex; align-items:center; gap:12px; margin:0 0 12px; padding:8px 12px; border:1px solid var(--info-ln); background:var(--info-sf); color:var(--info); border-radius:8px; font-size:.8125rem; }
+.an-carga[hidden] { display:none; }
+.an-carga-b { flex:1; max-width:320px; height:6px; border-radius:3px; background:var(--surface-3); overflow:hidden; }
+.an-carga-b i { display:block; height:100%; background:var(--info); transition:width .2s; }
 /* ═══════════ BADGES ═══════════ */
 .tag {
   display:inline-flex; align-items:center; gap:5px;
@@ -2204,6 +2220,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
     </div>
   </div>
   <div class="an-ctrl" id="an-ctrl"></div>
+  <div class="an-carga" id="an-carga" hidden></div>
   <div class="sa-abas-bar"><div class="seg" id="an-abas" role="tablist" aria-label="Partes da tela Analista"></div></div>
   <div id="an-corpo"></div>
 </section>
@@ -3177,7 +3194,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/saldo-erp.js?v=16"></script>
 <script src="/assets/js/painel/inteligencia.js?v=13"></script>
 <script src="/assets/js/painel/conciliacao.js?v=2"></script>
-<script src="/assets/js/painel/analista.js?v=10"></script>
+<script src="/assets/js/painel/analista.js?v=11"></script>
 <script src="/assets/js/painel/boletim.js?v=4"></script>
 <script src="/assets/js/painel/movimentos.js?v=5"></script>
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
@@ -3768,6 +3785,14 @@ function prepararImport(nome, registros, extra = '') {
           ${repetidos ? `<span style="color:var(--warn)">${repetidos} chave(s) código+lote+armazém repetidas</span>` : 'nenhuma chave repetida'}
         </div>
       </div>
+      <div class="arm-esc">
+        <div class="arm-esc-cab"><b>Armazéns que vão ser contados</b>
+          <span class="arm-esc-bt"><button type="button" class="btn btn-sm btn-ghost" onclick="armEscMarcar('mapa')">Só os do mapa</button>
+          <button type="button" class="btn btn-sm btn-ghost" onclick="armEscMarcar('todos')">Todos</button>
+          <button type="button" class="btn btn-sm btn-ghost" onclick="armEscMarcar('nenhum')">Nenhum</button></span></div>
+        <div class="arm-esc-lista" id="v-arm-esc">${armEscHtml(registros)}</div>
+        <div class="arm-esc-tot" id="v-arm-tot"></div>
+      </div>
       <div class="aviso a-warn">
         <span class="aviso-ico">!</span>
         <div>
@@ -3785,6 +3810,46 @@ function prepararImport(nome, registros, extra = '') {
 
     window._registrosImport = registros;
     window._arquivoImport = nome;
+    armEscTotal();
+}
+
+/* ── Escolha dos armazéns do ciclo ──
+   Só as linhas dos armazéns marcados entram no saldo da contagem.
+   Padrão: a última escolha (guardada no aparelho); na primeira vez,
+   os armazéns do mapa (ARM_MAPEADOS). */
+const LS_ARM_CICLO = 'ciclo-armazens';
+function armEscPadrao(arms) {
+  let salvo = null;
+  try { salvo = JSON.parse(localStorage.getItem(LS_ARM_CICLO) || 'null'); } catch { /* sem storage */ }
+  if (Array.isArray(salvo) && salvo.some(a => arms.includes(a))) return new Set(salvo);
+  return new Set(arms.filter(a => typeof armMapeado !== 'function' || armMapeado(a)));
+}
+function armEscHtml(registros) {
+  const n = new Map();
+  for (const r of registros) n.set(r.armazem || '—', (n.get(r.armazem || '—') || 0) + 1);
+  const ordem = typeof MV_ORDEM !== 'undefined' ? MV_ORDEM : [];
+  const arms = [...n.keys()].sort((a, b) => ((ordem.indexOf(a) + 1) || 99) - ((ordem.indexOf(b) + 1) || 99) || a.localeCompare(b));
+  const marc = armEscPadrao(arms);
+  return arms.map(a => `<label class="arm-esc-it${marc.has(a) ? ' on' : ''}"><input type="checkbox" value="${esc(a)}" ${marc.has(a) ? 'checked' : ''} onchange="this.parentElement.classList.toggle('on', this.checked); armEscTotal()">
+    <b class="mono">${esc(a)}</b><span>${esc(nomeArmazem(a) || '')}</span><small>${num(n.get(a))} linha(s)</small></label>`).join('');
+}
+function armEscSel() {
+  return [...document.querySelectorAll('#v-arm-esc input:checked')].map(i => i.value);
+}
+function armEscMarcar(modo) {
+  document.querySelectorAll('#v-arm-esc input').forEach(i => {
+    i.checked = modo === 'todos' || (modo === 'mapa' && (typeof armMapeado !== 'function' || armMapeado(i.value)));
+    i.parentElement.classList.toggle('on', i.checked);
+  });
+  armEscTotal();
+}
+function armEscTotal() {
+  const sel = new Set(armEscSel());
+  const n = (window._registrosImport || []).filter(r => sel.has(r.armazem || '—')).length;
+  const el = $('v-arm-tot');
+  if (el) el.innerHTML = sel.size ? `<b>${num(n)}</b> linha(s) de ${num(sel.size)} armazém(ns) vão para a contagem.` : '<span style="color:var(--neg)">Marque pelo menos um armazém.</span>';
+  const bt = $('v-btn-import');
+  if (bt) bt.disabled = !sel.size;
 }
 
 /* ── Abrir o ciclo com a última foto do robô (estoque_ref) ──
@@ -3832,14 +3897,18 @@ async function cicloDoRobo() {
 }
 
 async function importarSaldo() {
-  const registros = window._registrosImport;
-  if (!registros?.length) return;
+  const sel = armEscSel();
+  if (!sel.length) { toast('Marque pelo menos um armazém para contar.', 'warn'); return; }
+  try { localStorage.setItem(LS_ARM_CICLO, JSON.stringify(sel)); } catch { /* sem storage */ }
+  const selSet = new Set(sel);
+  const registros = (window._registrosImport || []).filter(r => selSet.has(r.armazem || '—'));
+  if (!registros.length) return;
 
   busy('v-btn-import', 'v-spin-import', true);
   try {
     const criado = await inserirResiliente('ciclos_contagem', {
       iniciado_por: 'painel',
-      arquivo:      window._arquivoImport || null,
+      arquivo:      `${window._arquivoImport || 'planilha'} · armazéns ${sel.join(', ')}`,
       linhas_saldo: registros.length,
     }, { retornar:true });
     const ciclo = criado?.[0];

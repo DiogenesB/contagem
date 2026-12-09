@@ -35,36 +35,101 @@ function anJanela(p) {
 const anDias = (de, ate) => Math.round((ate - de) / 864e5) + 1;
 
 /* ═══════════ CARGA ═══════════ */
+/* A tela guarda as linhas já baixadas (_an.cDe … _an.cAte). Trocar o
+   período só baixa o pedaço que falta; "Atualizar" baixa tudo de novo.
+   As páginas de 1000 linhas vão 4 de cada vez, e a tela mostra o
+   andamento. Resposta de um pedido antigo (clicou em outro período no
+   meio) é descartada. */
+const AN_PAG = 1000, AN_PARALELO = 4;
+async function anBuscar(de, ate, req) {
+  const base = () => sb.from('erp_mov').select('*').gte('emissao', de).lte('emissao', ate);
+  const { count, error } = await sb.from('erp_mov').select('id', { count:'exact', head:true }).gte('emissao', de).lte('emissao', ate);
+  if (error) throw error;
+  // Sem a contagem (servidor não mandou), vai do jeito antigo, página por página.
+  if (typeof count !== 'number') return buscarTudo(() => base().order('emissao').order('id'));
+  const total = count;
+  const partes = Math.ceil(total / AN_PAG);
+  const out = new Array(partes);
+  let feitas = 0, prox = 0;
+  const trab = async () => {
+    while (prox < partes) {
+      const i = prox++;
+      const { data, error:e } = await base().order('emissao').order('id').range(i * AN_PAG, (i + 1) * AN_PAG - 1);
+      if (e) throw e;
+      out[i] = data || [];
+      feitas++;
+      if (req === _an.req) anProgresso(Math.min(total, feitas * AN_PAG), total);
+    }
+  };
+  await Promise.all(Array.from({ length:Math.min(AN_PARALELO, partes) }, trab));
+  return out.flat();
+}
+function anPrep(rows) {
+  const ls = rows.filter(r => r.movest !== false);
+  for (const r of ls) { r.un = typeof saUn === 'function' ? saUn(r.um) : String(r.um || '').toUpperCase(); r.arm = normalizarArmazem(r.armazem); }
+  return ls;
+}
+function anProgresso(feito, total) {
+  const el = $('an-carga');
+  if (!el) return;
+  if (feito === null) { el.hidden = true; return; }
+  el.hidden = false;
+  const pct = total ? Math.round(feito / total * 100) : 0;
+  el.innerHTML = `<span class="an-carga-t">Buscando as movimentações do ERP… ${total ? `${num(feito)} de ${num(total)} linhas` : ''}</span><span class="an-carga-b"><i style="width:${pct}%"></i></span>`;
+}
+
 async function carregarAnalista(forcar = false) {
   const corpo = $('an-corpo');
   if (!corpo) return;
-  if (!_an.rows) corpo.innerHTML = '<div class="skeleton">carregando as movimentações…</div>';
-  if (forcar || !_an.rows || Date.now() - _an.carregado > 5 * 60e3) {
-    // Período maior entre: o escolhido + o anterior (comparação) e 30 dias (cobertura).
-    const { de, ate } = anJanela(_an.periodo);
-    const len = anDias(de, ate);
-    // (e o mês passado inteiro, para o "Ritmo do mês")
-    const h0 = new Date(); const iniMesAnt = new Date(h0.getFullYear(), h0.getMonth() - 1, 1);
-    const ini = new Date(Math.min(de.getTime() - len * 864e5, Date.now() - 31 * 864e5, iniMesAnt.getTime()));
-    if (forcar && typeof _mvLote !== 'undefined') { _mvLote.clear(); _mvLotePedido.clear(); }
-    try {
-      const [rows, sync] = await Promise.all([
-        buscarTudo(() => sb.from('erp_mov').select('*').gte('emissao', anIso(ini)).lte('emissao', anIso(ate)).order('emissao').order('id')),
-        sb.from('erp_mov_sync').select('quando, de, ate, linhas, origem').order('quando', { ascending:false }).limit(1).maybeSingle(),
-      ]);
-      _an.rows = rows.filter(r => r.movest !== false);
-      for (const r of _an.rows) { r.un = typeof saUn === 'function' ? saUn(r.um) : String(r.um || '').toUpperCase(); r.arm = normalizarArmazem(r.armazem); }
-      _an.sync = sync.data || null;
-      _an.erro = null;
-      _an.ini = ini;
-      _an.carregado = Date.now();
-    } catch (e) { _an.erro = e; _an.rows = []; }
-    // A cobertura precisa do saldo do ERP.
-    if (typeof carregarSaldoErp === 'function' && !_sa?.ok) carregarSaldoErp(false).then(() => { if (_an.aba === 'cobertura' || _an.aba === 'resumo') renderAnalista(); }).catch(() => {});
+  // Período maior entre: o escolhido + o anterior (comparação), 30 dias
+  // (cobertura) e o mês passado inteiro (Ritmo do mês).
+  const { de, ate } = anJanela(_an.periodo);
+  const len = anDias(de, ate);
+  const h0 = new Date(); const iniMesAnt = new Date(h0.getFullYear(), h0.getMonth() - 1, 1);
+  const ini = new Date(Math.min(de.getTime() - len * 864e5, Date.now() - 31 * 864e5, iniMesAnt.getTime()));
+  const precisaDe = anIso(ini), precisaAte = anIso(ate);
+  const velho = Date.now() - _an.carregado > 5 * 60e3;
+  const cobre = _an.rows && !_an.erro && _an.cDe <= precisaDe && _an.cAte >= precisaAte;
+  if (!forcar && cobre && !velho) { renderAnalista(); return; }
+
+  const req = _an.req = (_an.req || 0) + 1;
+  _an.buscando = true;
+  renderAnalista();                                          // o botão do período muda na hora
+  anProgresso(0, 0);
+  if (forcar && typeof _mvLote !== 'undefined') { _mvLote.clear(); _mvLotePedido.clear(); }
+  try {
+    const hojeIso = anIso(new Date());
+    let rows, cDe, cAte;
+    if (!forcar && _an.rows && !_an.erro && !velho) {
+      // Só o que falta, antes e depois do que já está na tela.
+      const faixas = [];
+      if (precisaDe < _an.cDe) faixas.push([precisaDe, anIso(new Date(anDataDe(_an.cDe).getTime() - 864e5))]);
+      if (precisaAte > _an.cAte) faixas.push([anIso(new Date(anDataDe(_an.cAte).getTime() + 864e5)), precisaAte]);
+      const novos = (await Promise.all(faixas.map(([a, b]) => anBuscar(a, b, req)))).flat();
+      rows = [..._an.rows, ...anPrep(novos)].sort((x, y) => String(x.emissao).localeCompare(String(y.emissao)) || (x.id - y.id));
+      cDe = precisaDe < _an.cDe ? precisaDe : _an.cDe;
+      cAte = precisaAte > _an.cAte ? precisaAte : _an.cAte;
+    } else {
+      // Tudo de novo (Atualizar, primeira vez, ou passou de 5 min): até hoje,
+      // para os outros períodos já estarem na mão.
+      const a = cobre ? _an.cDe : precisaDe;
+      rows = anPrep(await anBuscar(a, hojeIso, req));
+      cDe = a; cAte = hojeIso;
+    }
+    const { data:sync } = await sb.from('erp_mov_sync').select('quando, de, ate, linhas, origem').order('quando', { ascending:false }).limit(1).maybeSingle();
+    if (req !== _an.req) return;                            // clicou em outro período no meio
+    Object.assign(_an, { rows, cDe, cAte, sync:sync || null, erro:null, ini:anDataDe(cDe), carregado:Date.now() });
+  } catch (e) {
+    if (req !== _an.req) return;
+    _an.erro = e; _an.rows = []; _an.cDe = _an.cAte = null;
   }
+  _an.buscando = false;
+  anProgresso(null);
+  // A cobertura precisa do saldo do ERP.
+  if (typeof carregarSaldoErp === 'function' && !_sa?.ok) carregarSaldoErp(false).then(() => { if (_an.aba === 'cobertura' || _an.aba === 'resumo') renderAnalista(); }).catch(() => {});
   renderAnalista();
 }
-function anPeriodo(p) { _an.periodo = p; _an.carregado = 0; carregarAnalista(true); }
+function anPeriodo(p) { _an.periodo = p; carregarAnalista(false); }
 // "De … até …": qualquer intervalo de datas (troca as duas se vierem invertidas).
 function anIntervalo(campo, v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return;
@@ -75,7 +140,7 @@ function anIntervalo(campo, v) {
   if (ate > hoje) ate = hoje;
   if (de > ate) [de, ate] = [ate, de];
   Object.assign(_an, { periodo:'x', de, ate });
-  _an.carregado = 0; carregarAnalista(true);
+  carregarAnalista(false);
 }
 function anAba(a) { _an.aba = a; renderAnalista(); }
 function anSet(campo, v) { _an[campo] = v; renderAnalista(); }
@@ -168,7 +233,7 @@ function anPorDia(ls, valor) {
 /* ═══════════ RENDER ═══════════ */
 function renderAnalista() {
   const corpo = $('an-corpo');
-  if (!corpo || !_an.rows) return;
+  if (!corpo) return;
   const { de, ate } = anJanela(_an.periodo);
   $('an-sub').innerHTML = `Movimentações do ERP de <b>${saData(anIso(de))}</b> a <b>${saData(anIso(ate))}</b>` +
     (_an.sync ? ` · última atualização ${esc(fmtTS(_an.sync.quando))} (${esc(haQuanto(new Date(_an.sync.quando).getTime()))})` : '') + '.' +
@@ -181,6 +246,11 @@ function renderAnalista() {
     </div>
     <div class="seg">${[['', 'PA e ME'], ['PA', 'PA'], ['ME', 'ME']].map(([v, t]) => `<button class="${_an.tipo === v ? 'active' : ''}" onclick="anSet('tipo','${v}')">${t}</button>`).join('')}</div>`;
   $('an-abas').innerHTML = AN_ABAS.map(([id, rot]) => `<button role="tab" aria-selected="${_an.aba === id}" class="${_an.aba === id ? 'active' : ''}" onclick="anAba('${id}')">${rot}</button>`).join('');
+  // Buscando: os números da tela ainda são do período anterior, então não mostra.
+  if (_an.buscando || !_an.rows) {
+    corpo.innerHTML = '<div class="skeleton">carregando as movimentações do período…</div>';
+    return;
+  }
 
   if (_an.erro) {
     corpo.innerHTML = `<div class="aviso a-warn"><span class="aviso-ico">!</span><div><b>As movimentações ainda não chegam</b>
