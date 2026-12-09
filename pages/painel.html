@@ -2281,6 +2281,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
       </div>
       <div class="btn-row">
         <button class="btn btn-ghost btn-sm" onclick="carregarValidacao()">Atualizar</button>
+        <button class="btn btn-sm" onclick="cicloDoRobo()" title="Abre o ciclo com a última foto do saldo que o robô mandou">Abrir com o saldo do robô</button>
         <button class="btn btn-sm" onclick="document.getElementById('v-file').click()">Importar planilha</button>
       </div>
     </div>
@@ -2288,7 +2289,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
       <div class="drop" id="v-drop" onclick="document.getElementById('v-file').click()">
         <div class="drop-ico">▤</div>
         <div class="drop-tit">Solte a planilha do ERP aqui ou clique para escolher</div>
-        <div class="drop-sub">.xlsx exportado com B8_PRODUTO, B8_LOTECTL, B8_SALDO e B8_LOCAL · abre um ciclo novo</div>
+        <div class="drop-sub">.xlsx exportado com B8_PRODUTO, B8_LOTECTL, B8_SALDO e B8_LOCAL · abre um ciclo novo · ou use “Abrir com o saldo do robô”, sem planilha</div>
       </div>
       <input type="file" id="v-file" accept=".xlsx,.xls" hidden onchange="aoEscolherPlanilha(event)">
       <div id="v-import-status"></div>
@@ -2296,6 +2297,8 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
   </div>
 
   <div class="kpis" id="v-kpis"></div>
+
+  <div class="panel" id="v-prio"></div>
 
   <div class="panel" id="v-kpi-panel" style="display:none">
     <div class="panel-head">
@@ -3168,17 +3171,18 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/comum/comum.js?v=15"></script>
+<script src="/assets/js/comum/comum.js?v=16"></script>
 <script src="/assets/js/comum/usuarios.js?v=1"></script>
 <script src="/assets/js/painel/saldo-mapeado.js?v=27"></script>
-<script src="/assets/js/painel/saldo-erp.js?v=15"></script>
-<script src="/assets/js/painel/inteligencia.js?v=12"></script>
+<script src="/assets/js/painel/saldo-erp.js?v=16"></script>
+<script src="/assets/js/painel/inteligencia.js?v=13"></script>
 <script src="/assets/js/painel/conciliacao.js?v=2"></script>
-<script src="/assets/js/painel/analista.js?v=9"></script>
+<script src="/assets/js/painel/analista.js?v=10"></script>
 <script src="/assets/js/painel/boletim.js?v=4"></script>
 <script src="/assets/js/painel/movimentos.js?v=5"></script>
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
 <script src="/assets/js/painel/inicio.js?v=1"></script>
+<script src="/assets/js/painel/prioridade.js?v=1"></script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
 <script>
@@ -3738,6 +3742,15 @@ async function lerPlanilha(file) {
         validado:      false,
       }));
 
+    prepararImport(file.name, registros);
+  } catch (e) {
+    status.innerHTML = `<div class="aviso a-neg" style="margin-top:16px"><span class="aviso-ico">✕</span><div><b>Não deu para ler</b>${esc(e.message)}</div></div>`;
+  }
+}
+
+/* Mostra o resumo e o botão "Importar e abrir ciclo" (planilha ou robô). */
+function prepararImport(nome, registros, extra = '') {
+  const status = $('v-import-status');
     const semZero = registros.filter(r => /^\d{11}$/.test(r.codigo) && r.codigo.startsWith('0')).length;
     const dups = {};
     for (const r of registros) {
@@ -3750,7 +3763,7 @@ async function lerPlanilha(file) {
       <div class="aviso a-info" style="margin-top:16px">
         <span class="aviso-ico">▤</span>
         <div>
-          <b>${esc(file.name)}</b>
+          <b>${esc(nome)}</b>${extra}
           ${num(registros.length)} linhas prontas · ${semZero ? num(semZero) + ' códigos com zero à esquerda preservado · ' : ''}
           ${repetidos ? `<span style="color:var(--warn)">${repetidos} chave(s) código+lote+armazém repetidas</span>` : 'nenhuma chave repetida'}
         </div>
@@ -3771,9 +3784,50 @@ async function lerPlanilha(file) {
       </div>`;
 
     window._registrosImport = registros;
-    window._arquivoImport = file.name;
+    window._arquivoImport = nome;
+}
+
+/* ── Abrir o ciclo com a última foto do robô (estoque_ref) ──
+   A mesma SB8 que o robô manda de hora em hora: PA e ME das filiais
+   Simbiose, Bioma e Biagro. Dias e % de vida saem das datas do lote. */
+async function cicloDoRobo() {
+  const status = $('v-import-status');
+  status.innerHTML = '<div class="skeleton">lendo o saldo do robô…</div>';
+  try {
+    const linhas = await buscarTudo(() => sb.from('estoque_ref')
+      .select('codigo, descricao, lote, armazem, unidade, tipo, saldo, empenho, filial, dt_fabricacao, dt_validade, importado_em'));
+    if (!linhas.length) throw new Error('o robô ainda não mandou nenhum saldo');
+    const quando = linhas.map(l => l.importado_em).filter(Boolean).sort().pop();
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const dia = iso => { if (!iso) return null; const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+    const registros = linhas.map(l => {
+      const val = dia(l.dt_validade), fab = dia(l.dt_fabricacao);
+      const dias = val ? Math.round((val - hoje) / 864e5) : null;
+      const total = val && fab ? Math.round((val - fab) / 864e5) : null;
+      return {
+        codigo:        normalizarCodigo(l.codigo),
+        descricao:     String(l.descricao || '').trim(),
+        lote:          String(l.lote || '').trim().toUpperCase(),
+        armazem:       String(l.armazem || '').trim().toUpperCase(),
+        unidade:       String(l.unidade || '').trim(),
+        tipo:          String(l.tipo || '').trim().toUpperCase() || null,
+        saldo:         Number(l.saldo) || 0,
+        empenho:       l.empenho === null || l.empenho === undefined ? null : Number(l.empenho),
+        dias_vida:     dias,
+        pct_vida:      dias !== null && total > 0 ? Math.round(dias / total * 1000) / 10 : null,
+        dt_fabricacao: l.dt_fabricacao ? String(l.dt_fabricacao).slice(0, 10) : null,
+        dt_validade:   l.dt_validade ? String(l.dt_validade).slice(0, 10) : null,
+        filial:        String(l.filial || '').trim(),
+        filial_erp:    (typeof resolverFilial === 'function' && resolverFilial(l.filial)?.nome) || '',
+        validado:      false,
+      };
+    }).filter(r => r.codigo);
+    const hora = quando ? new Date(quando).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '?';
+    const velho = quando && Date.now() - new Date(quando).getTime() > 2 * 3600e3;
+    prepararImport(`Saldo do robô · foto de ${hora}`, registros,
+      `<div class="sub" style="margin:2px 0 4px">${velho ? '<span style="color:var(--warn)">A foto tem mais de 2 horas: se quiser uma nova, use "Pedir ao robô" na tela Saldo e espere chegar.</span> ' : ''}Só PA e ME das filiais Simbiose, Bioma e Biagro (o que o robô manda).</div>`);
   } catch (e) {
-    status.innerHTML = `<div class="aviso a-neg" style="margin-top:16px"><span class="aviso-ico">✕</span><div><b>Não deu para ler</b>${esc(e.message)}</div></div>`;
+    status.innerHTML = `<div class="aviso a-neg" style="margin-top:16px"><span class="aviso-ico">✕</span><div><b>Não deu para ler o saldo do robô</b>${esc(e.message || e)}</div></div>`;
   }
 }
 
@@ -3800,7 +3854,8 @@ async function importarSaldo() {
     // na contagem nova. Nada se perde: a validação fica no histórico
     // e o KPI é montado a partir dele.
     let apagar = sb.from('saldo_sistema').delete().not('id', 'is', null);
-    if (filiaisDaPlanilha.length) apagar = apagar.in('filial', filiaisDaPlanilha);
+    // O mesmo código com e sem zero à esquerda (010001 e 10001): planilha e robô podem gravar diferente.
+    if (filiaisDaPlanilha.length) apagar = apagar.in('filial', [...new Set([...filiaisDaPlanilha, ...filiaisDaPlanilha.map(f => f.replace(/^0+/, '')), ...filiaisDaPlanilha.map(f => f.padStart(6, '0'))])]);
     const { error:eD } = await apagar;
     if (eD) throw eD;
 
@@ -3932,6 +3987,7 @@ async function carregarValidacao() {
     renderAlertasValidacao();
     renderValidacao();
     renderCicloValidacao();
+    if (typeof renderPrioridade === 'function') renderPrioridade();
     // Bateu exato → valida sozinho e recarrega para mostrar.
     if (await processarAutomaticos()) return carregarValidacao();
   } catch (e) {

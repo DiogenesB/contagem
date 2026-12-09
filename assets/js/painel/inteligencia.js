@@ -859,7 +859,7 @@ function intelRegras() {
   const out = [];
   const ref = (_sa?.ref || []).filter(l => typeof daFilial !== 'function' || daFilial(l.filial));
 
-  // Vencido fora do D7 / D7 sem estar vencido — um cartão por armazém.
+  // Vencido em armazém que não aceita vencido / D7 sem estar vencido — um cartão por armazém.
   if (typeof SA_REGRAS !== 'undefined') {
     for (const r of SA_REGRAS) {
       const g = new Map();
@@ -867,14 +867,14 @@ function intelRegras() {
       for (const [arm, ls] of g) {
         const pl = ls.reduce((s, l) => s + (l.pl || 0), 0);
         out.push({ tipo:'regra-validade', grupo:'regras', conf:100, titulo:`${esc(r.rot)}: ${num(ls.length)} lote(s) no ${esc(arm)}`,
-          txt:`${typeof saTxtUn === 'function' ? saTxtUn(ls) : ''}${pl ? ` · ${num1(pl)} palete(s)` : ''}. Regra: lote vencido fica no D7, e o D7 é só para vencido.`,
+          txt:`${typeof saTxtUn === 'function' ? saTxtUn(ls) : ''}${pl ? ` · ${num1(pl)} palete(s)` : ''}. Regra: vencido só em ${ARM_ACEITA_VENCIDO.join(', ')}; o D7 é só para vencido.`,
           pistas:ls.slice(0, 3).map(l => `${esc(l.desc)} · ${esc(l.lote)} · ${iQ(l.saldo, l.un)}`), impactoBase:Math.max(1, pl),
           chaveExtra:`${r.id}|${arm}|${ls.length}`, acoes:[{ rot:'Ver a lista', op:'aba', aba:'armazem', primaria:true }] });
       }
     }
   }
 
-  // FEFO: saiu um lote mais novo enquanto um mais velho do mesmo produto ficou parado.
+  // FEFO: saiu um lote mais novo enquanto um mais velho do mesmo produto ficou parado (só no 42 e D2).
   if (_intel.porKc?.size) {
     const desde = Date.now() - 30 * 864e5;
     const saiuPorKc = new Map();
@@ -884,7 +884,8 @@ function intelRegras() {
     }
     const porProd = new Map();
     for (const l of ref) {
-      if (!(l.saldo > 0) || l.dias === null || l.dias < 0 || l.arm === 'D7' || (typeof armMapeado === 'function' && !armMapeado(l.arm))) continue;
+      // Só os armazéns de faturamento (42 e D2): lote mais velho em outro armazém não precisa sair antes.
+      if (!(l.saldo > 0) || l.dias === null || l.dias < 0 || !ARM_FATURAMENTO.includes(l.arm)) continue;
       const k = `${l.filial}|${l.cod}`;
       (porProd.get(k) || porProd.set(k, []).get(k)).push(l);
     }

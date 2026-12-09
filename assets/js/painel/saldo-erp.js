@@ -33,9 +33,9 @@ const SA_FAIXAS = [
    (por exemplo, aceitar vencido no 48 — descarte), é aqui. */
 /* Armazéns onde a validade não importa: o lote pode estar lá vencido ou
    não (retrabalho, revalidação, avaria, descarte). */
-const SA_ARM_LIVRE_VALIDADE = ['91', '94', 'D4', '88', '48'];
+const SA_ARM_LIVRE_VALIDADE = [...ARM_ACEITA_VENCIDO, '88'];
 const SA_REGRAS = [
-  { id:'venc-fora', rot:'Vencido fora do D7',      cls:'t-neg',  t:l => l.dias !== null && l.dias < 0 && l.arm !== 'D7' && !SA_ARM_LIVRE_VALIDADE.includes(l.arm) },
+  { id:'venc-fora', rot:'Vencido em armazém errado', cls:'t-neg',  t:l => l.dias !== null && l.dias < 0 && !SA_ARM_LIVRE_VALIDADE.includes(l.arm) },
   { id:'d7-valido', rot:'No D7 sem estar vencido', cls:'t-warn', t:l => l.arm === 'D7' && l.dias !== null && l.dias >= 0 },
 ];
 
@@ -1281,7 +1281,7 @@ function saArmTab(lista) {
     Armazem:l.arm, Validade:saData(l.val), Dias:l.dias ?? '', Saldo:l.saldo, Unidade:l.un, Vagas:(l.vagas || []).join(' ') }));
   const p = fatiar('sa-reg', ls, saAssin() + _sa.regra);
   $('sa-corpo').innerHTML = `
-    <div class="sa-resumo">Regra: lote vencido fica no <b>D7</b>, e o D7 é só para vencido. Para mudar a regra, fale com quem cuida do sistema (SA_REGRAS no saldo-erp.js).</div>
+    <div class="sa-resumo">Regra: lote vencido só pode estar em <b>${ARM_ACEITA_VENCIDO.join(', ')}</b> (ou 88, amostras do CQ), e o D7 é só para vencido. Faturamento sai do <b>${ARM_FATURAMENTO.join(' e ')}</b>.</div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>Situação</th><th>Produto</th><th>Lote</th><th>Filial</th><th>Armazém</th><th>Validade</th><th class="num">Prazo</th><th class="num">Saldo</th><th>Vagas no mapa</th></tr></thead>
       <tbody>${p.itens.map(({ l, r }) => `<tr>
@@ -1289,7 +1289,7 @@ function saArmTab(lista) {
         <td class="nome">${saProd(l)}</td><td class="mono">${esc(l.lote || '—')}</td><td>${badgeFilial(l.filial, l.cod)}</td>
         <td>${saArm(l.arm)}</td><td class="mono">${saData(l.val)}</td><td class="num">${saDiasTxt(l.dias)}</td>
         <td class="num">${saQ(l.saldo)} ${esc(l.un)}</td><td>${saVagas(l)}</td>
-      </tr>`).join('') || vazio('Tudo no armazém certo', 'Nenhum vencido fora do D7 e nenhum lote válido no D7.', 9)}</tbody>
+      </tr>`).join('') || vazio('Tudo no armazém certo', 'Nenhum vencido em armazém de venda e nenhum lote válido no D7.', 9)}</tbody>
     </table></div>${barraPag('sa-reg', p, 'lote(s)')}`;
 }
 

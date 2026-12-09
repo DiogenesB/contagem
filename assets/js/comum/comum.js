@@ -487,6 +487,11 @@ const ARMAZENS = {
   'D7': 'VENCIDOS',
   'D8': 'FRACIONADO - DM',
 };
+/* Armazéns de onde se fatura: só eles contam para FEFO e cobertura.
+   Lote em outro armazém saindo antes não é erro. */
+const ARM_FATURAMENTO = ['42', 'D2'];
+/* Armazéns que podem guardar lote vencido (não é erro estar lá vencido). */
+const ARM_ACEITA_VENCIDO = ['94', 'D7', 'D5', 'D4', '48', 'D6', '91', '85'];
 /* "d 7" → "D7". Espaço e caixa não podem criar armazém novo. */
 const normalizarArmazem = v => chave(v);
 const armazemConhecido  = v => Object.prototype.hasOwnProperty.call(ARMAZENS, normalizarArmazem(v));

@@ -12,11 +12,9 @@
 
 const _an = { rows:null, erro:null, sync:null, periodo:'30', aba:'resumo', un:'L', met:'nfs', tipo:'', busca:'', tipoMov:'', carregado:0, tesSel:null, tesMet:'valor' };
 const AN_PERIODOS = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7', '7 dias'], ['30', '30 dias'], ['mes', 'Este mês'], ['mesant', 'Mês passado'], ['90', '90 dias']];
-const AN_ABAS = [['resumo', 'Expedição'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['internos', 'Entradas e saídas internas'], ['lista', 'Movimentos'], ['clientes', 'Clientes']];
+const AN_ABAS = [['resumo', 'Expedição'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['internos', 'Entradas e saídas internas'], ['lista', 'Movimentos'], ['clientes', 'Clientes'], ['cobertura', 'Cobertura']];
 const AN_UNS = ['L', 'KG', 'DS'];
-// Armazéns de onde o produto sai para venda (o resto é quarentena,
-// retrabalho, avaria, vencido, descarte ou bloqueado).
-const AN_ARM_FORA_VENDA = ['D7', '48', '88', '91', '94', 'D4', '98', 'D6', 'D3'];
+// A cobertura só olha os armazéns de faturamento (ARM_FATURAMENTO, comum.js: 42 e D2).
 
 /* ═══════════ DATAS ═══════════ */
 const anIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -198,7 +196,7 @@ function renderAnalista() {
   _an.export = () => ls.map(r => ({ Emissão:String(r.emissao).slice(0, 10), Filial:r.filial, Tipo:r.tipo_mov, 'Tipo prod.':r.tipo_prod, Código:r.codigo,
     Produto:r.descricao, Quantidade:Number(r.quantidade) || 0, UM:r.un, Lote:r.lote, Armazém:r.arm, Paletes:Number(r.paletes) || 0, Valor:Number(r.valor) || 0,
     NF:r.nf, Série:r.serie, Pedido:r.pedido, Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:r.usuario }));
-  corpo.innerHTML = (({ resumo:anResumo, saidas:anSaidas, clientes:anClientes, entradas:anEntradas, internos:anInternos, lista:anLista })[_an.aba] || anResumo)(ls);
+  corpo.innerHTML = (({ resumo:anResumo, saidas:anSaidas, clientes:anClientes, entradas:anEntradas, internos:anInternos, lista:anLista, cobertura:anCobertura })[_an.aba] || anResumo)(ls);
 }
 
 function anKpi(rot, valor, pe, cls = '') {
@@ -479,7 +477,7 @@ function anCoberturaCalc() {
   const g = new Map();
   for (const l of _sa.ref) {
     // Vencido não conta: não sai para venda (a regra de validade avisa dele na tela Hoje).
-    if (!(l.saldo > 0) || AN_ARM_FORA_VENDA.includes(l.arm) || (l.dias !== null && l.dias < 0) || (typeof daFilial === 'function' && !daFilial(l.filial)) || (_an.tipo && l.tipo !== _an.tipo)) continue;
+    if (!(l.saldo > 0) || !ARM_FATURAMENTO.includes(l.arm) || (l.dias !== null && l.dias < 0) || (typeof daFilial === 'function' && !daFilial(l.filial)) || (_an.tipo && l.tipo !== _an.tipo)) continue;
     const k = `${l.filial}|${normalizarCodigo(l.cod)}`;
     const x = g.get(k) || g.set(k, { k, l, lotes:[], disp:0 }).get(k);
     x.lotes.push(l); x.disp += Math.max(0, l.saldo - (l.emp || 0));
@@ -501,6 +499,30 @@ function anCoberturaCalc() {
     out.push({ ...x, porDia, dias, risco, loteRisco });
   }
   return out;
+}
+function anCobertura() {
+  if (!_sa?.ok) return '<div class="skeleton">carregando o saldo do ERP…</div>';
+  const cob = anCoberturaCalc();
+  const ordem = [...cob].sort((a, b) => (b.risco > 0) - (a.risco > 0) || (a.dias ?? 1e9) - (b.dias ?? 1e9));
+  const parados = cob.filter(c => !c.porDia).sort((a, b) => b.disp - a.disp);
+  const p = fatiar('an-cob', ordem.filter(c => c.porDia), _an.tipo + ordem.length);
+  const fimTxt = d => { if (d === null) return '—'; const f = new Date(Date.now() + d * 864e5); return saData(anIso(f)); };
+  return `<div class="aviso a-info"><span class="aviso-ico">◔</span><div><b>Como ler</b>
+    Ritmo = média das notas de saída dos últimos 30 dias. Estoque = saldo livre (sem empenho) e dentro da validade, só nos armazéns de faturamento (${ARM_FATURAMENTO.join(' e ')}).
+    "Vence antes de sair" consome primeiro o lote que vence primeiro (FEFO). A venda é sazonal: use como alerta, não como conta exata.</div></div>
+  <div class="panel"><div class="panel-head"><div><div class="section-title">Cobertura do estoque</div><div class="section-note">produtos com saída nos últimos 30 dias</div></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Produto</th><th class="num">Estoque livre</th><th class="num">Sai por dia</th><th class="num">Dura</th><th>Acaba em</th><th class="num">Vence antes de sair</th></tr></thead>
+    <tbody>${p.itens.map(c => `<tr><td class="nome">${esc(c.l.desc)}<div class="sub mono">${esc(c.l.cod)} · ${esc(filialCurta(c.l.filial))}</div></td>
+      <td class="num">${anQ(c.disp)} <small class="sa-un">${esc(c.l.un)}</small></td><td class="num">${anQ(c.porDia)}</td>
+      <td class="num"><b class="${c.dias < 15 ? 'sa-warn' : ''}">${num(Math.round(c.dias))} dia(s)</b></td><td class="mono">${fimTxt(c.dias)}</td>
+      <td class="num">${c.risco > 0.001 ? `<span class="num-neg"><b>${anQ(c.risco)}</b> ${esc(c.l.un)}</span><div class="sub">lote ${esc(c.loteRisco?.lote || '—')} vence ${saData(c.loteRisco?.val)}</div>` : '<span class="num-zero">—</span>'}</td></tr>`).join('') ||
+      '<tr><td colspan="6" class="num-zero">Nenhum produto com saída nos últimos 30 dias.</td></tr>'}</tbody></table></div>
+    ${barraPag('an-cob', p, 'produto(s)')}</div>
+  <div class="panel"><div class="panel-head"><div><div class="section-title">Com estoque e sem saída em 30 dias</div><div class="section-note">${num(parados.length)} produto(s), pelo estoque livre</div></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Produto</th><th class="num">Estoque livre</th><th>Vence primeiro</th></tr></thead>
+    <tbody>${parados.slice(0, 30).map(c => { const v = [...c.lotes].filter(l => l.val).sort((a, b) => a.val.localeCompare(b.val))[0];
+      return `<tr><td class="nome">${esc(c.l.desc)}<div class="sub mono">${esc(c.l.cod)} · ${esc(filialCurta(c.l.filial))}</div></td><td class="num">${anQ(c.disp)} <small class="sa-un">${esc(c.l.un)}</small></td>
+      <td class="mono">${v ? `${saData(v.val)} · ${esc(v.lote)}` : '—'}</td></tr>`; }).join('') || '<tr><td colspan="3" class="num-zero">—</td></tr>'}</tbody></table></div></div>`;
 }
 /* ── Lista ── */
 function anLista(ls) {
