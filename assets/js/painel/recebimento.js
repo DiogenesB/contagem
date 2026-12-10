@@ -207,6 +207,7 @@ function rcAbrir(id) {
   $('rc-m-corpo').innerHTML = `
     <div class="rc-infs">
       ${info('Chegou', `${rcHora(r.chegou_em)}${r.chegou_por ? ` · ${esc(r.chegou_por)}` : ''}`)}
+      ${info('Editado', r.editado_em ? `${rcHora(r.editado_em)}${r.editado_por ? ` · ${esc(r.editado_por)}` : ''}` : '')}
       ${info('Transportadora', esc(r.transportadora || ''))}
       ${info('Placa · motorista', esc([r.placa, r.motorista].filter(Boolean).join(' · ')))}
       ${info('Armazém indicado', esc(r.armazem || ''))}
@@ -225,7 +226,8 @@ function rcAbrir(id) {
       <td class="num">${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}${i.drive ? '' : ' (pavilhão)'}</div>` : ''}</td>
       <td>${i.guardas.length ? i.guardas.map(g => `<span class="mono">${esc(g.posicao)}</span> <span class="sub">${rcQ(g.quantidade)} · ${esc(g.feito_por || '')} · ${rcHora(g.created_at)}</span>`).join('<br>') : '<span class="num-zero">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
-  $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>` : ''}
+  $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>
+    <button class="btn btn-sm" onclick="rcEditar(${r.id})">Editar</button>` : ''}
     <button class="btn btn-sm" onclick="rcFechar()">Fechar</button>`;
   abrirModal('modal-rc');
 }
@@ -243,23 +245,32 @@ async function rcCancelar(id) {
    O mesmo do celular (Receber), para quem está no computador ou para
    registrar depois: a data e a hora da chegada podem ser ajustadas.
    pre: dados para já vir preenchido (da lista "entrou no ERP sem chegada"). */
-async function rcNovaChegada(pre = {}) {
+// Corrigir uma chegada lançada errada: o mesmo formulário, já preenchido.
+function rcEditar(id) {
+  const r = (_rc.recs || []).find(x => x.id === id);
+  if (r) rcNovaChegada(r, r.id);
+}
+async function rcNovaChegada(pre = {}, editId = null) {
   await rcCadastro();
+  _rc.editando = editId;
+  const paraInput = d => new Date(d.getTime() - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
   const agora = new Date(); agora.setSeconds(0, 0);
-  const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  const max = paraInput(agora);
+  const local = editId && pre.chegou_em ? paraInput(new Date(pre.chegou_em)) : max;
   const doGrupo = RC_REMETENTES_TODOS.includes(pre.emitente);
   // Transportadoras e clientes: o cadastro (cresce sozinho) + o que já foi digitado.
   const clientes = rcSugestoes('cliente', _rc.recs || []);
   const transps = rcSugestoes('transportadora', _rc.recs || []);
   const filiais = (typeof FILIAIS !== 'undefined' ? FILIAIS : []).map(f => `<option value="${f.codigos[0]}" ${f.codigos.includes(pre.filial) ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
   const cliente = !!pre.emitente && !doGrupo;
-  $('rc-m-tit').innerHTML = 'Registrar chegada de nota';
-  $('rc-m-sub').innerHTML = 'Só notas de PA e ME. Quem registra fica gravado com o seu nome.';
+  $('rc-m-tit').innerHTML = editId ? `Editar chegada da NF ${esc(pre.nf)}` : 'Registrar chegada de nota';
+  $('rc-m-sub').innerHTML = editId ? `Registrada por ${esc(pre.chegou_por || '—')} em ${rcHora(pre.chegou_em)}. Quem corrige fica gravado com o seu nome.`
+    : 'Só notas de PA e ME. Quem registra fica gravado com o seu nome.';
   $('rc-m-corpo').innerHTML = `<div class="rc-form">
     <label>Número da NF *<input type="text" id="rc-c-nf" inputmode="numeric" autocomplete="off" value="${esc(pre.nf || '')}"></label>
     <label><span>Série <span class="opt">(opcional)</span></span><input type="text" id="rc-c-serie" value="${esc(pre.serie || '')}"></label>
     <label>Filial que recebe *<select id="rc-c-fil"><option value="">Escolha…</option>${filiais}</select></label>
-    <label>Chegou em *<input type="datetime-local" id="rc-c-quando" value="${local}" max="${local}"></label>
+    <label>Chegou em *<input type="datetime-local" id="rc-c-quando" value="${local}" max="${max}"></label>
     <label class="rc-full">Remetente (quem mandou) *
       <select id="rc-c-rem" onchange="$('rc-c-cli').hidden=this.value!=='__cliente'">
         <option value="">Escolha…</option>
@@ -268,16 +279,18 @@ async function rcNovaChegada(pre = {}) {
       </select></label>
     <label class="rc-full" id="rc-c-cli" ${cliente ? '' : 'hidden'}>Nome do cliente *<input type="text" id="rc-c-emit" list="rc-dl-cli" autocomplete="off" value="${esc(cliente ? pre.emitente : '')}" placeholder="escolha ou digite um novo" style="text-transform:uppercase">
       <datalist id="rc-dl-cli">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-    <label>Transportadora<input type="text" id="rc-c-transp" list="rc-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova" style="text-transform:uppercase"><datalist id="rc-dl-transp">${transps.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-    <label>Placa<input type="text" id="rc-c-placa" autocomplete="off" style="text-transform:uppercase"></label>
-    <label><span>Motorista <span class="opt">(opcional)</span></span><input type="text" id="rc-c-mot" autocomplete="off"></label>
+    <label>Transportadora<input type="text" id="rc-c-transp" list="rc-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova" style="text-transform:uppercase" value="${esc(pre.transportadora || '')}"><datalist id="rc-dl-transp">${transps.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <label>Placa<input type="text" id="rc-c-placa" autocomplete="off" style="text-transform:uppercase" value="${esc(pre.placa || '')}"></label>
+    <label><span>Motorista <span class="opt">(opcional)</span></span><input type="text" id="rc-c-mot" autocomplete="off" value="${esc(pre.motorista || '')}"></label>
     <label>Armazém de destino<select id="rc-c-arm"><option value="">—</option>${RC_ARMAZENS.map(a => `<option ${pre.armazem === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-    <label><span>Observação <span class="opt">(opcional)</span></span><input type="text" id="rc-c-obs" placeholder="ex.: lona rasgada, palete tombado"></label>
+    <label><span>Observação <span class="opt">(opcional)</span></span><input type="text" id="rc-c-obs" placeholder="ex.: lona rasgada, palete tombado" value="${esc(pre.obs || '')}"></label>
   </div>`;
-  $('rc-m-pe').innerHTML = `<button class="btn btn-ghost btn-sm" onclick="rcFechar()">Cancelar</button><button class="btn btn-primary btn-sm" id="rc-c-ok" onclick="rcSalvarChegada()">Registrar chegada</button>`;
+  $('rc-m-pe').innerHTML = editId
+    ? `<button class="btn btn-ghost btn-sm" onclick="rcAbrir(${editId})">Voltar</button><button class="btn btn-primary btn-sm" id="rc-c-ok" onclick="rcSalvarChegada()">Salvar alterações</button>`
+    : `<button class="btn btn-ghost btn-sm" onclick="rcFechar()">Cancelar</button><button class="btn btn-primary btn-sm" id="rc-c-ok" onclick="rcSalvarChegada()">Registrar chegada</button>`;
   _rc.aberto = null;
   abrirModal('modal-rc');
-  setTimeout(() => (pre.nf ? $('rc-c-transp') : $('rc-c-nf'))?.focus(), 80);
+  setTimeout(() => (editId ? $('rc-c-nf') : pre.nf ? $('rc-c-transp') : $('rc-c-nf'))?.focus(), 80);
 }
 async function rcSalvarChegada() {
   const nf = rcNf($('rc-c-nf').value);
@@ -291,23 +304,46 @@ async function rcSalvarChegada() {
   if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); return; }
   if (!quando || isNaN(quando)) { toast('Informe quando chegou.', 'err'); return; }
   if (quando.getTime() > Date.now() + 60e3) { toast('A chegada não pode ser no futuro.', 'err'); return; }
+  const editId = _rc.editando;
+  const antes = editId ? (_rc.recs || []).find(r => r.id === editId) : null;
   $('rc-c-ok').disabled = true;
   try {
     const { data, error:eB } = await sb.from('recebimento_nf').select('id, chegou_em, chegou_por, emitente').eq('filial', filial).eq('nf', nf).eq('cancelado', false);
     if (eB) throw eB;
-    const ja = (data || [])[0];
+    const ja = (data || []).filter(r => r.id !== editId)[0];
     if (ja && !confirm(`A NF ${nf} já teve a chegada registrada em ${rcHora(ja.chegou_em)}${ja.chegou_por ? ' por ' + ja.chegou_por : ''} (${ja.emitente || ''}).\n\nÉ outra nota com o mesmo número (outro remetente)?`)) { $('rc-c-ok').disabled = false; return; }
-    const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('rc-c-serie').value.trim() || null, emitente:emit,
+    const dados = { filial, nf, serie:$('rc-c-serie').value.trim() || null, emitente:emit,
       transportadora:transp || null, placa:$('rc-c-placa').value.trim().toUpperCase() || null, motorista:$('rc-c-mot').value.trim() || null,
-      armazem:$('rc-c-arm').value || null, obs:$('rc-c-obs').value.trim() || null, chegou_em:quando.toISOString(), chegou_por:rcQuem(),
+      armazem:$('rc-c-arm').value || null, obs:$('rc-c-obs').value.trim() || null, chegou_em:quando.toISOString() };
+    const erpNota = rcErpDaNota({ filial, nf, emitente:emit }, _rc.erpIdx);
+    if (antes) {
+      // Corrigiu a NF/filial/remetente: a hora em que a nota entrou no ERP
+      // é refeita (a hora que o robô trouxe a nota, nunca antes da chegada).
+      if (!erpNota.length) dados.erp_visto_em = null;
+      else if (!antes.erp_visto_em || filial !== antes.filial || nf !== antes.nf || emit !== antes.emitente) {
+        let visto = null;
+        try {
+          const { data:im } = await sb.from('erp_mov').select('importado_em').in('id', erpNota.map(e => e.id)).order('importado_em').limit(1);
+          visto = im?.[0]?.importado_em || null;
+        } catch { /* sem a coluna: usa a chegada */ }
+        dados.erp_visto_em = new Date(Math.max(quando.getTime(), visto ? new Date(visto).getTime() : 0)).toISOString();
+      } else if (new Date(antes.erp_visto_em) < quando) dados.erp_visto_em = quando.toISOString();
+      dados.updated_at = dados.editado_em = new Date().toISOString();
+      dados.editado_por = rcQuem();
+      const { error } = await sb.from('recebimento_nf').update(dados).eq('id', antes.id);
+      if (error) throw error;
+    } else {
       // Já estava no ERP quando registrou: a hora da entrada não dá para saber, conta junto com a chegada.
-      erp_visto_em:rcErpDaNota({ filial, nf, emitente:emit }, _rc.erpIdx).length ? quando.toISOString() : null });
-    if (error) throw error;
+      const { error } = await sb.from('recebimento_nf').insert({ ...dados, chegou_por:rcQuem(), erp_visto_em:erpNota.length ? quando.toISOString() : null });
+      if (error) throw error;
+    }
     await rcCadastrar('transportadora', transp, rcQuem());
     if (rem === '__cliente') await rcCadastrar('cliente', emit, rcQuem());
-    toast(`Chegada da NF ${nf} registrada.`, 'ok');
+    toast(antes ? `Chegada da NF ${nf} corrigida.` : `Chegada da NF ${nf} registrada.`, 'ok');
+    _rc.editando = null;
     rcFechar();
-    carregarRecebimento(true);
+    await carregarRecebimento(true);
+    if (antes) rcAbrir(antes.id);
   } catch (e) {
     toast('Não deu para salvar: ' + (e.message || e), 'err', 6000);
     $('rc-c-ok').disabled = false;
