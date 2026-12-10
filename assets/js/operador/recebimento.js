@@ -31,7 +31,7 @@ async function carregarRecebimentoOp() {
       guardas.push(...await buscarTudo(() => sb.from('recebimento_guarda').select('*').in('rec_id', ids.slice(i, i + 150))));
     const maisVelha = recs.reduce((m, r) => { const d = String(r.chegou_em || '').slice(0, 10); return d && d < m ? d : m; }, roIso(30));
     const d0 = new Date(maisVelha + 'T12:00'); d0.setDate(d0.getDate() - 15);
-    const erp = await buscarTudo(() => sb.from('erp_mov').select('id, filial, nf, codigo, descricao, lote, quantidade, um, armazem, emissao, cli_cod, cli_nome, dt_validade')
+    const erp = await buscarTudo(() => sb.from('erp_mov').select('id, tipo_mov, filial, nf, codigo, descricao, lote, quantidade, um, armazem, emissao, cli_cod, cli_nome, dt_validade')
       .eq('tipo_mov', 'Entrada').gte('emissao', d0.toISOString().slice(0, 10)));
     _ro.recs = recs;
     _ro.guardas = new Map();

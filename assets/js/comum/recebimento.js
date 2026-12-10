@@ -94,7 +94,8 @@ async function rcCadastrar(tipo, nome, quem) {
 function rcIndexarErp(rows) {
   const m = new Map();
   for (const r of rows || []) {
-    if (r.tipo_mov !== 'Entrada' || !r.nf) continue;
+    // A busca já filtra as entradas; tipo_mov só confere quando vem junto.
+    if ((r.tipo_mov && r.tipo_mov !== 'Entrada') || !r.nf) continue;
     const k = `${String(r.filial || '').trim()}|${rcNf(r.nf)}`;
     (m.get(k) || m.set(k, []).get(k)).push(r);
   }

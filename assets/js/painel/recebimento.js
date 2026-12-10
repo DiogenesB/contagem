@@ -35,7 +35,7 @@ async function carregarRecebimento(forcar = false) {
       const maisVelha = recs.reduce((m, r) => { const d = String(r.chegou_em || '').slice(0, 10); return d && d < m ? d : m; }, rcIsoDias(Math.max(90, Number(_rc.periodo))));
       const d0 = new Date(maisVelha + 'T12:00'); d0.setDate(d0.getDate() - 15);
       const erp = await buscarTudo(() => sb.from('erp_mov')
-        .select('id, filial, nf, serie, codigo, descricao, lote, quantidade, um, armazem, emissao, cli_cod, cli_nome, cli_uf, usuario, usuario_import, tipo_prod, tes_desc, dt_validade')
+        .select('id, tipo_mov, filial, nf, serie, codigo, descricao, lote, quantidade, um, armazem, emissao, cli_cod, cli_nome, cli_uf, usuario, usuario_import, tipo_prod, tes_desc, dt_validade')
         .eq('tipo_mov', 'Entrada').gte('emissao', d0.toISOString().slice(0, 10)));
       _rc.recs = recs;
       _rc.guardas = new Map();
