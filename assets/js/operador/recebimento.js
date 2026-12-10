@@ -3,7 +3,7 @@
 
    O conferente:
      1. registra a chegada da nota (NF, filial, remetente,
-        transportadora, placa, volumes, armazém)
+        transportadora, placa, armazém)
      2. depois que a nota dá entrada no ERP, guarda cada lote numa
         vaga: os itens (produto, lote, quantidade, armazém) vêm da
         nota lançada, e a tela mostra onde o lote já está e as vagas
@@ -80,7 +80,7 @@ function roCardNota(x) {
   return `<article class="ro-item st-${parada ? 'neg' : st.cls}">
     <div class="li-top"><div class="li-body">
       <div class="li-nome">NF ${esc(r.nf)}${r.serie ? '/' + esc(r.serie) : ''} · ${esc(r.emitente || '—')}</div>
-      <div class="li-meta">${esc(r.transportadora || 'transportadora não informada')}${r.placa ? ' · ' + esc(r.placa) : ''}${r.volumes ? ' · ' + roQ(r.volumes) + ' vol.' : ''}${r.armazem ? ' · arm. ' + esc(r.armazem) : ''}</div>
+      <div class="li-meta">${esc(r.transportadora || 'transportadora não informada')}${r.placa ? ' · ' + esc(r.placa) : ''}${r.armazem ? ' · arm. ' + esc(r.armazem) : ''}</div>
     </div><span class="pill ro-pill-${parada ? 'neg' : st.cls}">${esc(parada ? 'Parada no ERP' : st.rot)}</span></div>
     <div class="ro-meta">${roFil(r.filial)} <span class="li-ts">chegou ${rcHora(r.chegou_em)}${r.chegou_por ? ' · ' + esc(r.chegou_por) : ''}</span></div>
     ${x.st === 'guardar' ? `<button class="btn btn-primary" onclick="roAba('guardar')">Guardar</button>` : ''}</article>`;
@@ -92,8 +92,9 @@ function roCardGuardar(x) {
     ${x.itens.map(i => `<div class="ro-gi ${i.falta > 0.001 ? '' : 'feito'}">
       <div class="li-body"><div class="ro-gi-n">${esc(i.descricao || i.codigo)}</div>
         <div class="li-meta">${esc(i.codigo)} · lote <b>${esc(i.lote || '—')}</b> · arm. <b>${esc(i.armazem || '—')}</b>${i.validade ? ' · val. ' + rcDia(i.validade) : ''}</div>
-        <div class="li-meta">${!i.drive ? `armazém ${esc(i.armazem)} não é do drive: não precisa guardar` : i.falta > 0.001 ? `falta guardar <b>${roQ(i.falta)} ${esc(i.un || '')}</b>` : 'guardado'}${i.guardas.length ? ' · ' + i.guardas.map(g => `<span class="pill pill-pos">${esc(g.posicao)}</span>`).join(' ') : ''}</div></div>
-      ${i.falta > 0.001 ? `<button class="btn btn-primary btn-sm" onclick="roGuardar(${x.r.id},'${esc(i.k)}')">Guardar</button>` : ''}</div>`).join('')}
+        <div class="li-meta">${i.falta > 0.001 ? `falta ${i.drive ? 'guardar' : 'levar ao pavilhão'} <b>${roQ(i.falta)} ${esc(i.un || '')}</b>` : i.drive ? 'guardado' : 'no pavilhão'}${i.guardas.filter(g => g.posicao !== RC_PAVILHAO).length ? ' · ' + i.guardas.filter(g => g.posicao !== RC_PAVILHAO).map(g => `<span class="pill pill-pos">${esc(g.posicao)}</span>`).join(' ') : ''}</div></div>
+      ${i.falta > 0.001 ? (i.drive ? `<button class="btn btn-primary btn-sm" onclick="roGuardar(${x.r.id},'${esc(i.k)}')">Guardar</button>`
+        : `<button class="btn btn-primary btn-sm" onclick="roPavilhao(${x.r.id},'${esc(i.k)}')">Levar ao pavilhão</button>`) : ''}</div>`).join('')}
   </article>`;
 }
 
@@ -137,9 +138,8 @@ function roChegada() {
     <div class="field"><label for="ro-c-transp">Transportadora</label><input type="text" id="ro-c-transp" list="ro-dl-transp" autocomplete="off"><datalist id="ro-dl-transp">${sugere('transportadora')}</datalist></div>
     <div class="ro-grid2">
       <div class="field"><label for="ro-c-placa">Placa</label><input type="text" id="ro-c-placa" class="inp-up" autocomplete="off"></div>
-      <div class="field"><label for="ro-c-vol">Volumes</label><input type="text" id="ro-c-vol" inputmode="decimal"></div>
+      <div class="field"><label for="ro-c-mot">Motorista <span class="opt">(opcional)</span></label><input type="text" id="ro-c-mot" autocomplete="off"></div>
     </div>
-    <div class="field"><label for="ro-c-mot">Motorista <span class="opt">(opcional)</span></label><input type="text" id="ro-c-mot" autocomplete="off"></div>
     <div class="field"><label for="ro-c-arm">Armazém de destino</label><select id="ro-c-arm"><option value="">—</option>${RC_ARMAZENS.map(a => `<option>${a}</option>`).join('')}</select></div>
     <div class="field"><label for="ro-c-obs">Observação <span class="opt">(opcional)</span></label><input type="text" id="ro-c-obs" placeholder="ex.: lona rasgada, palete tombado"></div>
     <div class="modal-foot"><button class="btn btn-ghost narrow" onclick="roFecharModal()">Cancelar</button><button class="btn btn-primary" id="ro-c-ok" onclick="roSalvarChegada()">Registrar chegada</button></div>`);
@@ -150,11 +150,9 @@ async function roSalvarChegada() {
   const filial = $('ro-c-fil').value;
   const rem = $('ro-c-rem').value;
   const emit = rem === '__cliente' ? $('ro-c-emit').value.trim() : rem;
-  const vol = roNum($('ro-c-vol').value);
   if (!nf) { toast('Digite o número da NF.', 'err'); $('ro-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
   if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); (rem === '__cliente' ? $('ro-c-emit') : $('ro-c-rem')).focus(); return; }
-  if (Number.isNaN(vol)) { toast('Volumes: só número.', 'err'); return; }
   $('ro-c-ok').disabled = true;
   try {
     // A mesma NF já chegou? Pode ser outro remetente com o mesmo número: pergunta.
@@ -165,7 +163,7 @@ async function roSalvarChegada() {
     const agora = new Date().toISOString();
     const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('ro-c-serie').value.trim() || null, emitente:emit,
       transportadora:$('ro-c-transp').value.trim() || null, placa:$('ro-c-placa').value.trim().toUpperCase() || null,
-      motorista:$('ro-c-mot').value.trim() || null, volumes:vol, armazem:$('ro-c-arm').value || null, obs:$('ro-c-obs').value.trim() || null,
+      motorista:$('ro-c-mot').value.trim() || null, armazem:$('ro-c-arm').value || null, obs:$('ro-c-obs').value.trim() || null,
       chegou_em:agora, chegou_por:roQuem(),
       // Já estava no ERP quando registrou: a hora da entrada não dá para saber, conta junto com a chegada.
       erp_visto_em:rcErpDaNota({ filial, nf, emitente:emit }, _ro.erpIdx).length ? agora : null });
@@ -243,5 +241,41 @@ async function roSalvarGuarda() {
   } catch (e) {
     toast('Não deu para guardar: ' + (e.message || e), 'err', 6000);
     $('ro-g-ok').disabled = false;
+  }
+}
+
+/* ═══════════ 3. ARMAZÉM FORA DO DRIVE (DE…) ═══════════
+   Vai para o pavilhão sem vaga: só confirma a quantidade levada. Não mexe
+   no mapa; fica no recebimento como guarda na posição RC_PAVILHAO. */
+function roPavilhao(recId, k) {
+  const x = roLinhas().find(l => l.r.id === recId);
+  const i = x?.itens.find(it => it.k === k);
+  if (!i) return;
+  const nome = (typeof produtoPorCodigo === 'function' && produtoPorCodigo(i.codigo)?.nome) || i.descricao || i.codigo;
+  _ro.guardando = { recId, i, nome };
+  roModal(`
+    <div class="modal-title">Levar ao pavilhão</div>
+    <div class="modal-sub">${esc(nome)} · lote <b>${esc(i.lote || '—')}</b> · armazém <b>${esc(i.armazem)}</b></div>
+    <div class="li-meta" style="margin:8px 0 12px">O armazém ${esc(i.armazem)} não é mapeado no drive: não precisa de vaga. Confirme só quanto levou para o pavilhão.</div>
+    <div class="field"><label for="ro-p-qtd">Quantidade *</label><input type="text" id="ro-p-qtd" inputmode="decimal" value="${String(Math.round(i.falta * 1000) / 1000).replace('.', ',')}"></div>
+    <div class="modal-foot"><button class="btn btn-ghost narrow" onclick="roFecharModal()">Cancelar</button><button class="btn btn-primary" id="ro-p-ok" onclick="roSalvarPavilhao()">Levei ao pavilhão</button></div>`);
+}
+async function roSalvarPavilhao() {
+  const { recId, i, nome } = _ro.guardando || {};
+  if (!i) return;
+  const qtd = roNum($('ro-p-qtd').value);
+  if (!qtd || Number.isNaN(qtd) || qtd <= 0) { toast('Quantidade inválida.', 'err'); return; }
+  if (qtd > i.falta + 0.001 && !confirm(`${roQ(qtd)} é mais do que falta (${roQ(i.falta)}). Confirmar assim mesmo?`)) return;
+  $('ro-p-ok').disabled = true;
+  try {
+    const { error } = await sb.from('recebimento_guarda').insert({ rec_id:recId, codigo:i.codigo, produto_nome:nome, lote:i.lote || null,
+      armazem:i.armazem, quantidade:qtd, posicao:RC_PAVILHAO, feito_por:roQuem(), created_at:new Date().toISOString() });
+    if (error) throw error;
+    toast(`${nome}: levado ao pavilhão.`, 'ok');
+    roFecharModal();
+    carregarRecebimentoOp();
+  } catch (e) {
+    toast('Não deu para salvar: ' + (e.message || e), 'err', 6000);
+    $('ro-p-ok').disabled = false;
   }
 }

@@ -657,7 +657,6 @@ function anRecebimento() {
   }
   const comCheg = [...entradas.keys()].filter(k => tem.has(k)).length;
   const pctReg = entradas.size ? comCheg / entradas.size * 100 : null;
-  const vol = ls.reduce((s, x) => s + (Number(x.r.volumes) || 0), 0);
   const pl = ls.reduce((s, x) => s + x.erp.reduce((a, r) => a + anPl(r), 0), 0);
   const mErp = rcMediana(ls.map(x => x.t.ateErp)), mGuard = rcMediana(ls.map(x => x.t.ateGuardar)), mTot = rcMediana(ls.map(x => x.t.total));
   const comErp = ls.filter(x => x.t.ateErp !== null), ate24 = comErp.filter(x => x.t.ateErp <= RC_HORAS_PARADA).length;
@@ -668,7 +667,7 @@ function anRecebimento() {
 
   const hero = (rot, valor, pe) => `<div class="an-hero"><div class="an-hero-t">${esc(rot)}</div><div class="an-hero-v">${valor}</div><div class="an-hero-p">${pe}</div></div>`;
   const heros = `<div class="an-heros">
-    ${hero('Notas recebidas', num(ls.length), `${num(vol)} volume(s) · ${num1(pl)} palete(s) equivalente(s)`)}
+    ${hero('Notas recebidas', num(ls.length), `${num1(pl)} palete(s) equivalente(s) · ${num(new Set(ls.map(x => x.r.transportadora).filter(Boolean)).size)} transportadora(s)`)}
     ${hero('Chegada → entrada no ERP', rcHoras(mErp), comErp.length ? `mediana · ${num(Math.round(ate24 / comErp.length * 100))}% em até ${RC_HORAS_PARADA} h` : 'sem nota lançada ainda')}
     ${hero('Entrada no ERP → guardado', rcHoras(mGuard), 'mediana, até a última vaga')}
     ${hero('Chegada → guardado', rcHoras(mTot), `mediana · ${num(guardadas)} nota(s) guardada(s)`)}
@@ -692,10 +691,10 @@ function anRecebimento() {
   const tSub = xs => { const m = rcMediana(xs.map(x => x.t.ateErp)); return m === null ? '' : `ERP em ${rcHoras(m)}`; };
   const transp = grupo(x => x.r.transportadora || 'não informada', tSub).slice(0, 10);
   const remet = grupo(x => x.r.emitente || '—', tSub).slice(0, 10);
-  const quem = grupo(x => x.r.chegou_por, xs => `${num(xs.reduce((s, x) => s + (Number(x.r.volumes) || 0), 0))} volume(s)`);
+  const quem = grupo(x => x.r.chegou_por, xs => `${num1(xs.reduce((s, x) => s + x.erp.reduce((a, r) => a + anPl(r), 0), 0))} palete(s)`);
   const gQuem = new Map();
-  for (const x of ls) for (const i of x.itens) for (const g of i.guardas) { const q = g.feito_por || '—'; const o = gQuem.get(q) || gQuem.set(q, { n:0, q:0 }).get(q); o.n++; }
-  const guardou = [...gQuem].map(([k, o]) => ({ rot:k, v:o.n, sub:'guarda(s)' })).sort((a, b) => b.v - a.v);
+  for (const x of ls) for (const i of x.itens) for (const g of i.guardas) { const q = g.feito_por || '—'; const o = gQuem.get(q) || gQuem.set(q, { n:0, p:0 }).get(q); o.n++; if (g.posicao === RC_PAVILHAO) o.p++; }
+  const guardou = [...gQuem].map(([k, o]) => ({ rot:k, v:o.n, sub:o.p ? `${num(o.p)} no pavilhão (sem vaga)` : 'vagas' })).sort((a, b) => b.v - a.v);
   const arms = grupo(x => x.arms.join(' · ') || null, () => '');
   const bloco = (tit, nota, html) => `<div class="panel an-bloco"><div class="panel-head"><div><div class="section-title">${tit}</div><div class="section-note">${nota}</div></div></div><div class="panel-body">${html}</div></div>`;
 
@@ -703,7 +702,7 @@ function anRecebimento() {
   const lentas = [...ls].map(x => ({ x, h:x.t.total ?? (x.t.ateErp === null ? (Date.now() - new Date(x.r.chegou_em)) / 3600e3 : null) }))
     .filter(o => o.h !== null).sort((a, b) => b.h - a.h).slice(0, 10);
   _an.export = () => ls.map(x => ({ Chegada:String(x.r.chegou_em).slice(0, 16).replace('T', ' '), Registrou:x.r.chegou_por || '', NF:x.r.nf, Filial:x.r.filial,
-    Remetente:x.r.emitente, Transportadora:x.r.transportadora, Placa:x.r.placa, Volumes:x.r.volumes, 'Armazém ERP':x.arms.join(' '), Situacao:RC_STATUS[x.st].rot,
+    Remetente:x.r.emitente, Transportadora:x.r.transportadora, Placa:x.r.placa, 'Armazém ERP':x.arms.join(' '), Situacao:RC_STATUS[x.st].rot,
     'Chegada→ERP (h)':x.t.ateErp === null ? '' : Math.round(x.t.ateErp * 10) / 10, 'ERP→guardado (h)':x.t.ateGuardar === null ? '' : Math.round(x.t.ateGuardar * 10) / 10,
     'Chegada→guardado (h)':x.t.total === null ? '' : Math.round(x.t.total * 10) / 10 }));
   if (!ls.length && !entradas.size) return heros + `<div class="empty"><div class="empty-ico">◔</div><div class="empty-tit">Nenhuma nota recebida no período</div>
@@ -715,7 +714,7 @@ function anRecebimento() {
     </div>
     <div class="an-grade2">
       ${bloco('Quem registrou a chegada', 'notas', anRanking(quem, v => num(v)))}
-      ${bloco('Quem guardou', 'vagas preenchidas', anRanking(guardou, v => num(v), 'Nada guardado no período.'))}
+      ${bloco('Quem guardou', 'vagas preenchidas e levadas ao pavilhão', anRanking(guardou, v => num(v), 'Nada guardado no período.'))}
     </div>
     <div class="panel"><div class="panel-head"><div><div class="section-title">As que mais demoraram</div>
       <div class="section-note">da chegada até guardar tudo (ou até agora, se ainda não deu entrada no ERP)</div></div></div>
