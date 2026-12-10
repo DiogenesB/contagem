@@ -194,16 +194,11 @@ async function roGuardar(recId, k) {
     const [ocup, regras] = await Promise.all([rcOcupacao(), rcRegrasLinhas()]);
     _ro.ocup = ocup; _ro.guardando = { recId, i, nome };
     const s = rcSugerir({ codigo:i.codigo, lote:i.lote, armazem:i.armazem }, ocup, regras);
-    const tipoTxt = { lote:'já tem esse lote', vazia:'linha vazia', outra:'tem outros produtos' };
     roModal(`
       <div class="modal-title">Guardar ${esc(nome)}</div>
       <div class="modal-sub">lote <b>${esc(i.lote || '—')}</b> · armazém <b>${esc(i.armazem || '—')}</b> · falta ${roQ(i.falta)} ${esc(i.un || '')}</div>
       <div class="ro-sec">Esse lote já está em</div>
       ${s.mesmo.length ? `<div class="ro-chips">${s.mesmo.map(m => `<span class="pill pill-pos">${esc(m.pos)} · ${roQ(m.qtd)}${m.arm && i.armazem && m.arm !== i.armazem ? ' · arm. ' + esc(m.arm) : ''}</span>`).join(' ')}</div>` : '<div class="li-meta">Esse lote ainda não está no drive.</div>'}
-      <div class="ro-sec">Vagas livres ${i.armazem ? `nas linhas do ${esc(i.armazem)}` : ''}</div>
-      ${s.linhas.slice(0, 5).map(l => `<div class="ro-lin"><div><b class="mono">${esc(l.linha)}</b> <span class="li-meta">${tipoTxt[l.tipo]} · ${l.livres.length} livre(s)</span></div>
-        <div class="ro-chips">${l.livres.slice(0, 6).map(p => `<button class="pill pill-pos ro-vaga" onclick="$('ro-g-pos').value='${p}';document.querySelectorAll('.ro-vaga').forEach(b=>b.classList.toggle('sel',b.textContent==='${p}'))">${p}</button>`).join('')}</div></div>`).join('')
-        || `<div class="li-meta">Nenhuma vaga livre nas linhas ${i.armazem ? 'do ' + esc(i.armazem) : 'com regra'}. Digite a vaga.</div>`}
       <div class="ro-grid2" style="margin-top:12px">
         <div class="field"><label for="ro-g-pos">Vaga *</label><input type="text" id="ro-g-pos" class="inp-up" placeholder="B1-05-1-1" autocomplete="off"></div>
         <div class="field"><label for="ro-g-qtd">Quantidade *</label><input type="text" id="ro-g-qtd" inputmode="decimal" value="${String(Math.round(i.falta * 1000) / 1000).replace('.', ',')}"></div>
