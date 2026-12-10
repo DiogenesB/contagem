@@ -14,7 +14,12 @@
    (sql/migracao-recebimento.sql). Depende de: comum.js.
    ═══════════════════════════════════════════════════════════════ */
 
-const RC_ARMAZENS = ['42', 'D2', '98', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
+const RC_ARMAZENS = ['42', 'D2', '98', 'DE', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
+// Armazéns que ficam no drive (mapa). O que entra em outro (DE, descarte de
+// clientes; CE…) não é guardado em vaga: a nota fecha quando dá entrada.
+// No painel vale o ARM_MAPEADOS do saldo-mapeado.js; esta é a mesma lista para o celular.
+const RC_ARM_DRIVE = ['96', '42', '48', '49', '85', '91', '94', '98', 'D2', 'D4', 'D5', 'D6', 'D7', 'D8'];
+const rcNoDrive = a => (typeof ARM_MAPEADOS !== 'undefined' ? ARM_MAPEADOS : RC_ARM_DRIVE).includes(normalizarArmazem(a));
 const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depois disso: destaque
 const RC_INICIO = '2026-12-09';        // começo do recebimento: nota de entrada antes disso não cobra registro de chegada
 
@@ -83,7 +88,7 @@ function rcItens(erp, guardas) {
     x.guardado += Number(gd.quantidade) || 0;
     x.guardas.push(gd);
   }
-  return [...g.values()].map(x => ({ ...x, falta:Math.max(0, x.quantidade - x.guardado) }));
+  return [...g.values()].map(x => { const drive = rcNoDrive(x.armazem); return { ...x, drive, falta:drive ? Math.max(0, x.quantidade - x.guardado) : 0 }; });
 }
 
 /* ═══════════ STATUS ═══════════ */
@@ -92,11 +97,13 @@ const RC_STATUS = {
   erp:        { rot:'Aguardando entrada no ERP', cls:'alt',  ordem:2 },
   guardar:    { rot:'Para guardar',              cls:'info', ordem:1 },
   guardada:   { rot:'Guardada',                  cls:'ok',   ordem:8 },
+  fora:       { rot:'Entrou (fora do drive)',    cls:'ok',   ordem:8 },
 };
 function rcStatus(rec, itens) {
   if (rec.cancelado) return 'cancelada';
   if (!itens?.length) return 'erp';
-  return itens.some(i => i.falta > 0.001) ? 'guardar' : 'guardada';
+  if (itens.some(i => i.falta > 0.001)) return 'guardar';
+  return itens.some(i => i.drive) ? 'guardada' : 'fora';   // fora: tudo entrou em armazém que não é do drive (ex.: DE)
 }
 // Chegou há mais de RC_HORAS_PARADA e ainda não deu entrada no ERP.
 const rcParada = (rec, itens) => !rec.cancelado && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;

@@ -92,7 +92,7 @@ function roCardGuardar(x) {
     ${x.itens.map(i => `<div class="ro-gi ${i.falta > 0.001 ? '' : 'feito'}">
       <div class="li-body"><div class="ro-gi-n">${esc(i.descricao || i.codigo)}</div>
         <div class="li-meta">${esc(i.codigo)} · lote <b>${esc(i.lote || '—')}</b> · arm. <b>${esc(i.armazem || '—')}</b>${i.validade ? ' · val. ' + rcDia(i.validade) : ''}</div>
-        <div class="li-meta">${i.falta > 0.001 ? `falta guardar <b>${roQ(i.falta)} ${esc(i.un || '')}</b>` : 'guardado'}${i.guardas.length ? ' · ' + i.guardas.map(g => `<span class="pill pill-pos">${esc(g.posicao)}</span>`).join(' ') : ''}</div></div>
+        <div class="li-meta">${!i.drive ? `armazém ${esc(i.armazem)} não é do drive: não precisa guardar` : i.falta > 0.001 ? `falta guardar <b>${roQ(i.falta)} ${esc(i.un || '')}</b>` : 'guardado'}${i.guardas.length ? ' · ' + i.guardas.map(g => `<span class="pill pill-pos">${esc(g.posicao)}</span>`).join(' ') : ''}</div></div>
       ${i.falta > 0.001 ? `<button class="btn btn-primary btn-sm" onclick="roGuardar(${x.r.id},'${esc(i.k)}')">Guardar</button>` : ''}</div>`).join('')}
   </article>`;
 }

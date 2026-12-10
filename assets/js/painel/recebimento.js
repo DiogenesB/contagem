@@ -57,8 +57,9 @@ function rcLinhas() {
     const erp = rcErpDaNota(r, _rc.erpIdx);
     const itens = rcItens(erp, _rc.guardas.get(r.id) || []);
     const st = rcStatus(r, itens);
-    const tot = itens.reduce((s, i) => s + i.quantidade, 0);
-    const guard = itens.reduce((s, i) => s + Math.min(i.guardado, i.quantidade), 0);
+    // Só o que vai para o drive conta para "guardado" (DE e outros fora do mapa não).
+    const tot = itens.filter(i => i.drive).reduce((s, i) => s + i.quantidade, 0);
+    const guard = itens.filter(i => i.drive).reduce((s, i) => s + Math.min(i.guardado, i.quantidade), 0);
     const arms = [...new Set(itens.map(i => i.armazem))];
     return { r, erp, itens, st, tot, guard, arms, tempo:rcTempos(r, itens), parada:rcParada(r, itens), armDif:!!(r.armazem && arms.some(a => a !== normalizarArmazem(r.armazem))) };
   });
@@ -151,13 +152,13 @@ function renderRecebimento() {
   $('rc-kpis').innerHTML = `<div class="mv-carts">
     ${cart('erp', 'Aguardando entrada no ERP', n('erp'), paradas.length ? `<span class="num-neg">${num(paradas.length)} parada(s) há +${RC_HORAS_PARADA} h</span>` : 'o robô marca sozinho', paradas.length ? 'rc-neg' : '')}
     ${cart('guardar', 'Para guardar', n('guardar'), 'deu entrada, falta o drive')}
-    ${cart('guardada', 'Guardadas', n('guardada'), livre ? `de ${rcDia(desde)} a ${rcDia(ate)}` : `nos últimos ${_rc.periodo} dias`)}
+    ${cart('guardada', 'Guardadas', n('guardada') + n('fora'), `${livre ? `de ${rcDia(desde)} a ${rcDia(ate)}` : `nos últimos ${_rc.periodo} dias`}${n('fora') ? ` · ${num(n('fora'))} fora do drive (DE…)` : ''}`)}
     ${cart('semcheg', 'Entrou no ERP sem chegada', semCheg.length, 'ninguém registrou no celular', semCheg.length ? 'rc-warn' : '')}
   </div>`;
 
   if (_rc.filtro === 'semcheg') { corpo.innerHTML = rcHtmlSemChegada(semCheg); return; }
   const q = _rc.q.trim().toUpperCase();
-  const lis = vis.filter(x => (!_rc.filtro || x.st === _rc.filtro) && (!q || [x.r.nf, x.r.emitente, x.r.transportadora, x.r.placa, x.r.motorista,
+  const lis = vis.filter(x => (!_rc.filtro || x.st === _rc.filtro || (_rc.filtro === 'guardada' && x.st === 'fora')) && (!q || [x.r.nf, x.r.emitente, x.r.transportadora, x.r.placa, x.r.motorista,
     ...x.itens.flatMap(i => [i.descricao, i.codigo, i.lote])].some(v => String(v || '').toUpperCase().includes(q))))
     .sort((a, b) => (_rc.filtro ? 0 : RC_STATUS[a.st].ordem - RC_STATUS[b.st].ordem) || (b.parada - a.parada) || String(b.r.chegou_em).localeCompare(String(a.r.chegou_em)));
   _rc.export = () => lis.map(x => ({ Chegada:rcHora(x.r.chegou_em), Registrou:x.r.chegou_por || '', NF:x.r.nf, Serie:x.r.serie, Filial:x.r.filial, Remetente:x.r.emitente,
@@ -177,7 +178,7 @@ function renderRecebimento() {
       <td class="num">${x.r.volumes ? num(x.r.volumes) : '—'}</td>
       <td>${x.erp.length ? `<span class="tag t-ok">Deu entrada</span>${x.tempo.ateErp !== null ? ` <span class="sub">em ${rcHoras(x.tempo.ateErp)}</span>` : ''}<div class="sub">${esc(x.arms.join(' · '))}${x.armDif ? ` <span class="num-neg">(indicado ${esc(x.r.armazem)})</span>` : ''}</div>`
         : x.st === 'cancelada' ? '—' : `<span class="${x.parada ? 'num-neg' : 'num-zero'}">${x.parada ? `parada há ${num(Math.floor((Date.now() - new Date(x.r.chegou_em)) / 3600e3))} h` : 'ainda não'}</span>`}</td>
-      <td class="num">${x.tot ? `${rcQ(x.guard)} <small class="sa-un">de ${rcQ(x.tot)}</small>` : '—'}${x.tempo.total !== null ? `<div class="sub">tudo em ${rcHoras(x.tempo.total)}</div>` : ''}</td>
+      <td class="num">${x.tot ? `${rcQ(x.guard)} <small class="sa-un">de ${rcQ(x.tot)}</small>` : x.st === 'fora' ? '<span class="sub">fora do drive</span>' : '—'}${x.tempo.total !== null ? `<div class="sub">tudo em ${rcHoras(x.tempo.total)}</div>` : ''}</td>
       <td>${rcTag(x.st)}</td></tr>`).join('') || `<tr><td colspan="8" class="num-zero">${_rc.recs.length ? 'Nada com esses filtros.' : 'Nenhuma nota ainda. O conferente registra a chegada no celular (Receber).'}</td></tr>`}</tbody></table></div>
     ${barraPag('rc-lista', p, 'nota(s)')}</div>`;
 }
@@ -224,7 +225,7 @@ function rcAbrir(id) {
     <tbody>${x.itens.map(i => `<tr><td class="nome">${esc(i.descricao || i.codigo)}<div class="sub mono">${esc(i.codigo)}</div></td>
       <td class="mono">${esc(i.lote || '—')}</td><td class="mono">${rcDia(i.validade)}</td><td class="mono">${esc(i.armazem)}</td>
       <td class="num"><b>${rcQ(i.quantidade)}</b> <small class="sa-un">${esc(i.un)}</small></td>
-      <td class="num">${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}</div>` : ''}</td>
+      <td class="num">${i.drive ? `${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}</div>` : ''}` : '<span class="sub">não vai para o drive</span>'}</td>
       <td>${i.guardas.length ? i.guardas.map(g => `<span class="mono">${esc(g.posicao)}</span> <span class="sub">${rcQ(g.quantidade)} · ${esc(g.feito_por || '')} · ${rcHora(g.created_at)}</span>`).join('<br>') : '<span class="num-zero">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
   $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>` : ''}
