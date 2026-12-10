@@ -115,10 +115,11 @@ function roModal(html) {
 function roFecharModal() { $('modal-ro')?.classList.remove('open'); }
 
 /* ═══════════ 1. CHEGADA ═══════════ */
-function roChegada() {
-  const sugere = campo => [...new Set(_ro.recs.map(x => x[campo]).filter(Boolean))].sort().slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
-  // Clientes já digitados antes (o que não é filial do grupo).
-  const clientes = [...new Set(_ro.recs.map(x => x.emitente).filter(e => e && !RC_REMETENTES_TODOS.includes(e)))].sort().slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
+async function roChegada() {
+  await rcCadastro();
+  // Transportadoras e clientes: o cadastro (cresce sozinho) + o que já foi digitado.
+  const opcoes = tipo => rcSugestoes(tipo, _ro.recs).map(v => `<option value="${esc(v)}">`).join('');
+  const clientes = opcoes('cliente');
   const filiais = (typeof FILIAIS !== 'undefined' ? FILIAIS : []).map(f => `<option value="${f.codigos[0]}">${esc(f.nome)}</option>`).join('');
   roModal(`
     <div class="modal-title">Chegou uma nota</div>
@@ -134,8 +135,8 @@ function roChegada() {
         ${RC_REMETENTES.map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map(n => `<option>${esc(n)}</option>`).join('')}</optgroup>`).join('')}
         <option value="__cliente">Cliente (digitar o nome)</option>
       </select></div>
-    <div class="field" id="ro-c-cli" hidden><label for="ro-c-emit">Nome do cliente *</label><input type="text" id="ro-c-emit" list="ro-dl-emit" autocomplete="off" placeholder="como está na nota"><datalist id="ro-dl-emit">${clientes}</datalist></div>
-    <div class="field"><label for="ro-c-transp">Transportadora</label><input type="text" id="ro-c-transp" list="ro-dl-transp" autocomplete="off"><datalist id="ro-dl-transp">${sugere('transportadora')}</datalist></div>
+    <div class="field" id="ro-c-cli" hidden><label for="ro-c-emit">Nome do cliente *</label><input type="text" id="ro-c-emit" class="inp-up" list="ro-dl-emit" autocomplete="off" placeholder="escolha ou digite um novo"><datalist id="ro-dl-emit">${clientes}</datalist></div>
+    <div class="field"><label for="ro-c-transp">Transportadora</label><input type="text" id="ro-c-transp" class="inp-up" list="ro-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova"><datalist id="ro-dl-transp">${opcoes('transportadora')}</datalist></div>
     <div class="ro-grid2">
       <div class="field"><label for="ro-c-placa">Placa</label><input type="text" id="ro-c-placa" class="inp-up" autocomplete="off"></div>
       <div class="field"><label for="ro-c-mot">Motorista <span class="opt">(opcional)</span></label><input type="text" id="ro-c-mot" autocomplete="off"></div>
@@ -149,7 +150,8 @@ async function roSalvarChegada() {
   const nf = rcNf($('ro-c-nf').value);
   const filial = $('ro-c-fil').value;
   const rem = $('ro-c-rem').value;
-  const emit = rem === '__cliente' ? $('ro-c-emit').value.trim() : rem;
+  const emit = rem === '__cliente' ? rcNomeCad($('ro-c-emit').value) : rem;
+  const transp = rcNomeCad($('ro-c-transp').value);
   if (!nf) { toast('Digite o número da NF.', 'err'); $('ro-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
   if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); (rem === '__cliente' ? $('ro-c-emit') : $('ro-c-rem')).focus(); return; }
@@ -162,12 +164,15 @@ async function roSalvarChegada() {
     if (ja && !confirm(`A NF ${nf} já teve a chegada registrada em ${rcHora(ja.chegou_em)}${ja.chegou_por ? ' por ' + ja.chegou_por : ''} (${ja.emitente || ''}).\n\nÉ outra nota com o mesmo número (outro remetente)?`)) { $('ro-c-ok').disabled = false; return; }
     const agora = new Date().toISOString();
     const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('ro-c-serie').value.trim() || null, emitente:emit,
-      transportadora:$('ro-c-transp').value.trim() || null, placa:$('ro-c-placa').value.trim().toUpperCase() || null,
+      transportadora:transp || null, placa:$('ro-c-placa').value.trim().toUpperCase() || null,
       motorista:$('ro-c-mot').value.trim() || null, armazem:$('ro-c-arm').value || null, obs:$('ro-c-obs').value.trim() || null,
       chegou_em:agora, chegou_por:roQuem(),
       // Já estava no ERP quando registrou: a hora da entrada não dá para saber, conta junto com a chegada.
       erp_visto_em:rcErpDaNota({ filial, nf, emitente:emit }, _ro.erpIdx).length ? agora : null });
     if (error) throw error;
+    // Nome novo entra no cadastro para aparecer na lista da próxima vez.
+    await rcCadastrar('transportadora', transp, roQuem());
+    if (rem === '__cliente') await rcCadastrar('cliente', emit, roQuem());
     toast(`Chegada da NF ${nf} registrada. Quando der entrada no ERP, ela aparece em Guardar.`, 'ok', 5000);
     roFecharModal();
     _ro.aba = 'erp';

@@ -243,12 +243,14 @@ async function rcCancelar(id) {
    O mesmo do celular (Receber), para quem está no computador ou para
    registrar depois: a data e a hora da chegada podem ser ajustadas.
    pre: dados para já vir preenchido (da lista "entrou no ERP sem chegada"). */
-function rcNovaChegada(pre = {}) {
+async function rcNovaChegada(pre = {}) {
+  await rcCadastro();
   const agora = new Date(); agora.setSeconds(0, 0);
   const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
   const doGrupo = RC_REMETENTES_TODOS.includes(pre.emitente);
-  const clientes = [...new Set((_rc.recs || []).map(x => x.emitente).filter(e => e && !RC_REMETENTES_TODOS.includes(e)))].sort();
-  const transps = [...new Set((_rc.recs || []).map(x => x.transportadora).filter(Boolean))].sort();
+  // Transportadoras e clientes: o cadastro (cresce sozinho) + o que já foi digitado.
+  const clientes = rcSugestoes('cliente', _rc.recs || []);
+  const transps = rcSugestoes('transportadora', _rc.recs || []);
   const filiais = (typeof FILIAIS !== 'undefined' ? FILIAIS : []).map(f => `<option value="${f.codigos[0]}" ${f.codigos.includes(pre.filial) ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
   const cliente = !!pre.emitente && !doGrupo;
   $('rc-m-tit').innerHTML = 'Registrar chegada de nota';
@@ -264,9 +266,9 @@ function rcNovaChegada(pre = {}) {
         ${RC_REMETENTES.map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map(n => `<option ${pre.emitente === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('')}
         <option value="__cliente" ${cliente ? 'selected' : ''}>Cliente (digitar o nome)</option>
       </select></label>
-    <label class="rc-full" id="rc-c-cli" ${cliente ? '' : 'hidden'}>Nome do cliente *<input type="text" id="rc-c-emit" list="rc-dl-cli" autocomplete="off" value="${esc(cliente ? pre.emitente : '')}" placeholder="como está na nota">
+    <label class="rc-full" id="rc-c-cli" ${cliente ? '' : 'hidden'}>Nome do cliente *<input type="text" id="rc-c-emit" list="rc-dl-cli" autocomplete="off" value="${esc(cliente ? pre.emitente : '')}" placeholder="escolha ou digite um novo" style="text-transform:uppercase">
       <datalist id="rc-dl-cli">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-    <label>Transportadora<input type="text" id="rc-c-transp" list="rc-dl-transp" autocomplete="off"><datalist id="rc-dl-transp">${transps.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <label>Transportadora<input type="text" id="rc-c-transp" list="rc-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova" style="text-transform:uppercase"><datalist id="rc-dl-transp">${transps.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <label>Placa<input type="text" id="rc-c-placa" autocomplete="off" style="text-transform:uppercase"></label>
     <label><span>Motorista <span class="opt">(opcional)</span></span><input type="text" id="rc-c-mot" autocomplete="off"></label>
     <label>Armazém de destino<select id="rc-c-arm"><option value="">—</option>${RC_ARMAZENS.map(a => `<option ${pre.armazem === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
@@ -281,7 +283,8 @@ async function rcSalvarChegada() {
   const nf = rcNf($('rc-c-nf').value);
   const filial = $('rc-c-fil').value;
   const rem = $('rc-c-rem').value;
-  const emit = rem === '__cliente' ? $('rc-c-emit').value.trim() : rem;
+  const emit = rem === '__cliente' ? rcNomeCad($('rc-c-emit').value) : rem;
+  const transp = rcNomeCad($('rc-c-transp').value);
   const quando = $('rc-c-quando').value ? new Date($('rc-c-quando').value) : null;
   if (!nf) { toast('Digite o número da NF.', 'err'); $('rc-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
@@ -295,11 +298,13 @@ async function rcSalvarChegada() {
     const ja = (data || [])[0];
     if (ja && !confirm(`A NF ${nf} já teve a chegada registrada em ${rcHora(ja.chegou_em)}${ja.chegou_por ? ' por ' + ja.chegou_por : ''} (${ja.emitente || ''}).\n\nÉ outra nota com o mesmo número (outro remetente)?`)) { $('rc-c-ok').disabled = false; return; }
     const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('rc-c-serie').value.trim() || null, emitente:emit,
-      transportadora:$('rc-c-transp').value.trim() || null, placa:$('rc-c-placa').value.trim().toUpperCase() || null, motorista:$('rc-c-mot').value.trim() || null,
+      transportadora:transp || null, placa:$('rc-c-placa').value.trim().toUpperCase() || null, motorista:$('rc-c-mot').value.trim() || null,
       armazem:$('rc-c-arm').value || null, obs:$('rc-c-obs').value.trim() || null, chegou_em:quando.toISOString(), chegou_por:rcQuem(),
       // Já estava no ERP quando registrou: a hora da entrada não dá para saber, conta junto com a chegada.
       erp_visto_em:rcErpDaNota({ filial, nf, emitente:emit }, _rc.erpIdx).length ? quando.toISOString() : null });
     if (error) throw error;
+    await rcCadastrar('transportadora', transp, rcQuem());
+    if (rem === '__cliente') await rcCadastrar('cliente', emit, rcQuem());
     toast(`Chegada da NF ${nf} registrada.`, 'ok');
     rcFechar();
     carregarRecebimento(true);
@@ -307,6 +312,66 @@ async function rcSalvarChegada() {
     toast('Não deu para salvar: ' + (e.message || e), 'err', 6000);
     $('rc-c-ok').disabled = false;
   }
+}
+/* ═══════════ CADASTROS (transportadoras e clientes) ═══════════
+   O que foi cadastrado sozinho nas chegadas: corrigir o nome (vale
+   também nas notas já registradas) ou excluir. */
+async function rcCadastros(aba) {
+  if (aba) _rc.cadAba = aba;
+  const tipo = _rc.cadAba ||= 'transportadora';
+  const cad = await rcCadastro(true);
+  _rc.aberto = null;
+  $('rc-m-tit').innerHTML = 'Transportadoras e clientes';
+  $('rc-m-sub').innerHTML = 'Cadastrados sozinhos quando alguém digita um nome novo na chegada. Corrija os escritos errados aqui.';
+  if (!cad.ok) {
+    $('rc-m-corpo').innerHTML = `<div class="aviso a-warn"><span class="aviso-ico">!</span><div><b>O cadastro ainda não está no banco</b>Rode o <code>sql/migracao-recebimento-cadastro.sql</code> no Supabase.</div></div>`;
+  } else {
+    const usos = new Map();
+    for (const r of _rc.recs || []) { const v = rcNomeCad(tipo === 'transportadora' ? r.transportadora : r.emitente); if (v) usos.set(v, (usos.get(v) || 0) + 1); }
+    const ls = cad[tipo] || [];
+    $('rc-m-corpo').innerHTML = `<div class="seg" style="margin-bottom:12px">${[['transportadora', 'Transportadoras'], ['cliente', 'Clientes']].map(([v, t]) =>
+        `<button class="${tipo === v ? 'active' : ''}" onclick="rcCadastros('${v}')">${t} <span class="sub">${num((cad[v] || []).length)}</span></button>`).join('')}</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Origem</th><th class="num">Notas (180 dias)</th><th></th></tr></thead>
+      <tbody>${ls.map(r => `<tr><td>${esc(r.nome)}</td><td class="sub">${r.origem === 'erp' ? 'devolução no ERP' : 'digitado'}</td><td class="num">${num(usos.get(r.nome) || 0)}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-ghost" onclick="rcCadRenomear(${r.id})">Corrigir nome</button>
+        <button class="btn btn-sm btn-ghost" onclick="rcCadExcluir(${r.id})">Excluir</button></td></tr>`).join('')
+        || `<tr><td colspan="4" class="num-zero">Nenhum ainda: entra sozinho quando alguém digita um nome novo na chegada.</td></tr>`}</tbody></table></div>`;
+  }
+  $('rc-m-pe').innerHTML = '<button class="btn btn-sm" onclick="rcFechar()">Fechar</button>';
+  abrirModal('modal-rc');
+}
+async function rcCadRenomear(id) {
+  const tipo = _rc.cadAba, r = (_rcCad.lista?.[tipo] || []).find(x => x.id === id);
+  if (!r) return;
+  const novo = rcNomeCad(prompt(`Nome correto para "${r.nome}":`, r.nome));
+  if (!novo || novo === r.nome) return;
+  const col = tipo === 'transportadora' ? 'transportadora' : 'emitente';
+  try {
+    const ja = (_rcCad.lista[tipo] || []).find(x => x.nome === novo && x.id !== id);
+    if (ja) {
+      // Já existe com o nome certo: junta (apaga o errado).
+      if (!confirm(`"${novo}" já está cadastrado. Juntar "${r.nome}" nele?`)) return;
+      const { error } = await sb.from('recebimento_cadastro').delete().eq('id', id);
+      if (error) throw error;
+    } else {
+      const { error } = await sb.from('recebimento_cadastro').update({ nome:novo }).eq('id', id);
+      if (error) throw error;
+    }
+    // As notas que tinham o nome errado passam a ter o certo.
+    const { error:eN } = await sb.from('recebimento_nf').update({ [col]:novo, updated_at:new Date().toISOString() }).ilike(col, r.nome.replace(/[\\%_]/g, '\\$&'));
+    if (eN) throw eN;
+    toast(`Corrigido para "${novo}".`, 'ok');
+    await carregarRecebimento(true);
+    rcCadastros();
+  } catch (e) { toast('Não deu para corrigir: ' + (e.message || e), 'err', 6000); }
+}
+async function rcCadExcluir(id) {
+  const tipo = _rc.cadAba, r = (_rcCad.lista?.[tipo] || []).find(x => x.id === id);
+  if (!r || !confirm(`Excluir "${r.nome}" do cadastro?\n\nAs notas já registradas continuam com esse nome; ele só some da lista.`)) return;
+  const { error } = await sb.from('recebimento_cadastro').delete().eq('id', id);
+  if (error) { toast('Não deu para excluir: ' + error.message, 'err'); return; }
+  toast(`"${r.nome}" excluído do cadastro.`, 'ok');
+  rcCadastros();
 }
 function rcExportar() {
   const dados = _rc.export ? _rc.export() : [];

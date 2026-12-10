@@ -50,6 +50,44 @@ const rcDia = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/
 const rcHora = ts => ts ? new Date(ts).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
 const rcLote = l => String(l || '').trim().toUpperCase();
 
+/* ═══════════ CADASTRO DE TRANSPORTADORAS E CLIENTES ═══════════
+   recebimento_cadastro (sql/migracao-recebimento-cadastro.sql). Cresce
+   sozinho: nome novo digitado na chegada é cadastrado ao salvar. Sem a
+   tabela, a lista vem só das notas já registradas. */
+const rcNomeCad = v => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const _rcCad = { lista:null, quando:0 };
+async function rcCadastro(forcar = false) {
+  if (!forcar && _rcCad.lista && Date.now() - _rcCad.quando < 5 * 60e3) return _rcCad.lista;
+  const lista = { transportadora:[], cliente:[], ok:false };
+  try {
+    const rows = await buscarTudo(() => sb.from('recebimento_cadastro').select('id, tipo, nome, origem'));
+    for (const r of rows) (lista[r.tipo] ||= []).push(r);
+    for (const t of ['transportadora', 'cliente']) lista[t].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    lista.ok = true;
+  } catch { /* sem a tabela: fica vazio */ }
+  _rcCad.lista = lista; _rcCad.quando = Date.now();
+  return lista;
+}
+// Nomes para sugerir: o cadastro + o que já foi digitado nas notas carregadas.
+function rcSugestoes(tipo, recs = []) {
+  const s = new Set((_rcCad.lista?.[tipo] || []).map(r => r.nome));
+  for (const r of recs) {
+    const v = tipo === 'transportadora' ? r.transportadora : (r.emitente && !RC_REMETENTES_TODOS.includes(r.emitente) ? r.emitente : '');
+    if (v) s.add(rcNomeCad(v));
+  }
+  return [...s].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+// Cadastra o nome se ainda não existe (erro de repetido é ignorado).
+async function rcCadastrar(tipo, nome, quem) {
+  const n = rcNomeCad(nome);
+  if (!n || !_rcCad.lista?.ok) return;
+  if ((_rcCad.lista[tipo] || []).some(r => r.nome === n)) return;
+  try {
+    const { data, error } = await sb.from('recebimento_cadastro').insert({ tipo, nome:n, origem:'digitado', criado_por:quem || null }).select('id, tipo, nome, origem').single();
+    if (!error && data) { _rcCad.lista[tipo].push(data); _rcCad.lista[tipo].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')); }
+  } catch { /* já existe ou sem tabela */ }
+}
+
 /* ═══════════ ENTRADA NO ERP (erp_mov) ═══════════
    Notas de entrada agrupadas por filial|número. Mesma NF de dois
    remetentes diferentes na mesma filial: escolhe pelo nome. */
