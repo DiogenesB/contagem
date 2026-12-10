@@ -619,6 +619,11 @@ td .sub { font-size:.75rem; color:var(--text-3); margin-top:2px; font-weight:400
 .rc-filtros { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; flex-basis:100%; }
 .rc-sel { display:flex; flex-direction:column; gap:2px; font-size:.6875rem; color:var(--text-3); text-transform:uppercase; letter-spacing:.04em; }
 .rc-sel select { min-width:150px; max-width:240px; height:32px; padding:0 8px; font-size:.8125rem; text-transform:none; letter-spacing:0; }
+.rc-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px 16px; }
+.rc-form .rc-full { grid-column:1 / -1; }
+.rc-form label { display:flex; flex-direction:column; gap:4px; font-size:.75rem; color:var(--text-2); font-weight:500; }
+.rc-form input, .rc-form select { height:36px; padding:0 10px; font-size:.875rem; }
+.rc-form .opt { color:var(--text-3); font-weight:400; }
 .rc-lin { cursor:pointer; }
 .rc-lin:hover td { background:var(--surface-2); }
 .rc-modal { max-width:1100px; }
@@ -2612,11 +2617,12 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
   <div class="page-head com-acoes">
     <div>
       <h1 class="page-title">Recebimento</h1>
-      <p class="page-sub">Notas de PA e ME: o conferente registra a chegada no celular, a entrada no ERP marca sozinha quando a nota é lançada e o celular guarda cada lote no drive.</p>
+      <p class="page-sub">Notas de PA e ME: a chegada é registrada no celular (ou aqui), a entrada no ERP marca sozinha quando a nota é lançada e o celular guarda cada lote no drive.</p>
     </div>
     <div class="btn-row">
       <button class="btn btn-sm" onclick="carregarRecebimento(true)">Atualizar</button>
       <button class="btn btn-sm" onclick="rcExportar()">Exportar Excel</button>
+      <button class="btn btn-primary btn-sm" onclick="rcNovaChegada()">+ Registrar chegada</button>
     </div>
   </div>
   <div id="rc-kpis"></div>
@@ -3243,8 +3249,8 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
 <script src="/assets/js/painel/inicio.js?v=1"></script>
 <script src="/assets/js/painel/prioridade.js?v=1"></script>
-<script src="/assets/js/comum/recebimento.js?v=6"></script>
-<script src="/assets/js/painel/recebimento.js?v=6"></script>
+<script src="/assets/js/comum/recebimento.js?v=7"></script>
+<script src="/assets/js/painel/recebimento.js?v=7"></script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
 <script>

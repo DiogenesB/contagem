@@ -166,7 +166,9 @@ async function roSalvarChegada() {
     const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('ro-c-serie').value.trim() || null, emitente:emit,
       transportadora:$('ro-c-transp').value.trim() || null, placa:$('ro-c-placa').value.trim().toUpperCase() || null,
       motorista:$('ro-c-mot').value.trim() || null, volumes:vol, armazem:$('ro-c-arm').value || null, obs:$('ro-c-obs').value.trim() || null,
-      chegou_em:agora, chegou_por:roQuem() });
+      chegou_em:agora, chegou_por:roQuem(),
+      // Já estava no ERP quando registrou: a hora da entrada não dá para saber, conta junto com a chegada.
+      erp_visto_em:rcErpDaNota({ filial, nf, emitente:emit }, _ro.erpIdx).length ? agora : null });
     if (error) throw error;
     toast(`Chegada da NF ${nf} registrada. Quando der entrada no ERP, ela aparece em Guardar.`, 'ok', 5000);
     roFecharModal();
