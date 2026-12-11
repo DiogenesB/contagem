@@ -111,7 +111,7 @@ function rcFiltro(campo, v) { _rc.f[campo] = v; renderRecebimento(); }
 function rcLimpar() { _rc.f = { de:'', ate:'', filial:'', transp:'', emit:'', arm:'', quem:'' }; _rc.q = ''; renderRecebimento(); }
 const rcTemFiltro = () => ['filial', 'transp', 'emit', 'arm', 'quem'].some(k => _rc.f[k]) || !!_rc.q;
 const rcSel = (campo, rot, ops) => `<label class="rc-sel"><span>${rot}</span><select onchange="rcFiltro('${campo}', this.value)"><option value="">Todos</option>${ops.map(([v, t]) => `<option value="${esc(v)}" ${_rc.f[campo] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-const rcIr = id => { const el = $('rc-s-' + id); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); };
+const rcIr = id => { rcAbrirSecao(id, true); const el = $('rc-s-' + id); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); };
 const rcHorasDesde = iso => iso ? Math.max(0, (Date.now() - new Date(iso)) / 3600e3) : null;
 // "Sem chegada" olha 30 dias para trás (nunca antes de o recebimento começar).
 const rcSemDesde = () => [RC_INICIO, rcIsoDias(30)].sort().pop();
@@ -198,7 +198,8 @@ function renderRecebimento() {
   const s1 = rcSecao('erp', 'Aguardando entrada no ERP', aguard.length,
     `chegaram e a nota ainda não foi lançada · a mais antiga primeiro · parada = mais de ${RC_HORAS_PARADA} h`,
     aguard.length ? `<div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>Esperando</th><th>NF</th><th>Remetente</th><th>Transportadora</th><th>Arm.</th><th>Registrou</th><th></th></tr></thead>
-      <tbody>${aguard.map(linAguard).join('')}</tbody></table></div>` : rcVazio('Nenhuma nota esperando o ERP.'), paradas.length ? 'neg' : '');
+      <tbody>${aguard.map(linAguard).join('')}</tbody></table></div>` : rcVazio('Nenhuma nota esperando o ERP.'), paradas.length ? 'neg' : '',
+    aguard.length ? `${paradas.length ? `<b class="num-neg">${num(paradas.length)} parada(s)</b> · ` : ''}a mais antiga há ${rcHoras(rcHorasDesde(aguard[0].r.chegou_em))}` : '');
 
   // ── 2. para guardar
   const linGuardar = x => {
@@ -215,7 +216,8 @@ function renderRecebimento() {
   };
   const s2 = rcSecao('guardar', 'Para guardar', guardar.length, 'deu entrada no ERP e falta guardar no drive (o celular guarda em Receber → Guardar) · a que entrou primeiro no topo',
     guardar.length ? `<div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>Esperando</th><th>NF</th><th>Remetente</th><th>Arm. ERP</th><th>Guardado</th><th>Tempos</th></tr></thead>
-      <tbody>${guardar.map(linGuardar).join('')}</tbody></table></div>` : rcVazio('Nada para guardar.'), guardar.length ? 'info' : '');
+      <tbody>${guardar.map(linGuardar).join('')}</tbody></table></div>` : rcVazio('Nada para guardar.'), guardar.length ? 'info' : '',
+    guardar.length ? `${rcQ(faltaGuardar)} un. faltando` : '');
 
   // ── 3. entrou no ERP sem chegada
   const s3 = rcSecao('semcheg', 'Entrou no ERP sem registro de chegada', semCheg.length,
@@ -236,7 +238,7 @@ function renderRecebimento() {
       <label>De <input type="date" class="bo-data" value="${desde}" max="${rcIsoDias(0)}" onchange="rcFiltro('de', this.value)"></label>
       <label>até <input type="date" class="bo-data" value="${ate}" max="${rcIsoDias(0)}" onchange="rcFiltro('ate', this.value)"></label></div></div>`;
   const s4 = rcSecao('hist', 'Histórico', hist.length, `notas guardadas e canceladas que chegaram no período (${perTxt})`,
-    `<div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>Chegada</th><th>NF</th><th>Remetente</th><th>Transportadora</th><th class="num">Até o ERP</th><th class="num">Até guardar</th><th class="num">Total</th><th>Onde guardou</th><th>Situação</th></tr></thead>
+    `<div class="rc-hist-barra">${ctrlHist}</div><div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>Chegada</th><th>NF</th><th>Remetente</th><th>Transportadora</th><th class="num">Até o ERP</th><th class="num">Até guardar</th><th class="num">Total</th><th>Onde guardou</th><th>Situação</th></tr></thead>
       <tbody>${p.itens.map(x => {
         const vagas = [...new Set(x.itens.flatMap(i => i.guardas.map(g => g.posicao)))];
         return `<tr class="rc-lin${x.st === 'cancelada' ? ' rc-canc' : ''}" onclick="rcAbrir(${x.r.id})">
@@ -248,7 +250,7 @@ function renderRecebimento() {
         <td class="mono"><div class="mv-corta" title="${esc(vagas.join(' '))}">${esc(vagas.slice(0, 3).join(' · ') || (x.st === 'guardada' ? 'pavilhão' : '—'))}${vagas.length > 3 ? ` +${vagas.length - 3}` : ''}</div></td>
         <td>${rcTag(x.st)}</td></tr>`;
       }).join('') || `<tr><td colspan="9" class="num-zero">${_rc.recs.length ? 'Nenhuma nota guardada ou cancelada no período.' : 'Nenhuma nota ainda. O conferente registra a chegada no celular (Receber).'}</td></tr>`}</tbody></table></div>
-    ${barraPag('rc-lista', p, 'nota(s)')}`, '', ctrlHist);
+    ${barraPag('rc-lista', p, 'nota(s)')}`, '', perTxt);
 
   corpo.innerHTML = s1 + s2 + s3 + s4;
 
@@ -266,9 +268,26 @@ function renderRecebimento() {
     ...hist.map(x => lin('Histórico', x))];
 }
 
-function rcSecao(id, tit, n, nota, corpo, cls = '', extra = '') {
-  return `<div class="panel rc-secao ${cls ? 'rc-s-' + cls : ''}" id="rc-s-${id}"><div class="panel-head"><div>
-    <div class="section-title">${tit} <span class="rc-n">${num(n)}</span></div><div class="section-note">${nota}</div></div>${extra}</div>${corpo}</div>`;
+/* Cada seção é uma caixa que abre e fecha (lembra quais ficaram abertas). */
+function rcAbertas() {
+  if (!_rc.abertas) { try { _rc.abertas = new Set(JSON.parse(localStorage.getItem('rc-abertas') || '[]')); } catch { _rc.abertas = new Set(); } }
+  return _rc.abertas;
+}
+function rcAbrirSecao(id, abrir) {
+  const ab = rcAbertas(), el = $('rc-s-' + id);
+  if (abrir === undefined) abrir = !ab.has(id);
+  abrir ? ab.add(id) : ab.delete(id);
+  try { localStorage.setItem('rc-abertas', JSON.stringify([...ab])); } catch { /* sem armazenamento */ }
+  if (el) { el.classList.toggle('aberta', abrir); el.querySelector('.rc-cab')?.setAttribute('aria-expanded', abrir); }
+}
+function rcSecao(id, tit, n, nota, corpo, cls = '', resumo = '') {
+  const ab = rcAbertas().has(id);
+  return `<div class="panel rc-secao ${cls ? 'rc-s-' + cls : ''}${ab ? ' aberta' : ''}" id="rc-s-${id}">
+    <button type="button" class="panel-head rc-cab" aria-expanded="${ab}" aria-controls="rc-b-${id}" onclick="rcAbrirSecao('${id}')">
+      <span class="rc-seta" aria-hidden="true"></span>
+      <div class="rc-cab-txt"><div class="section-title">${tit} <span class="rc-n">${num(n)}</span></div><div class="section-note">${nota}</div></div>
+      ${resumo ? `<div class="rc-resumo">${resumo}</div>` : ''}</button>
+    <div class="rc-sec-corpo" id="rc-b-${id}">${corpo}</div></div>`;
 }
 const rcVazio = t => `<div class="rc-vazio">${t}</div>`;
 
