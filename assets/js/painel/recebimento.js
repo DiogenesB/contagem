@@ -193,7 +193,7 @@ function renderRecebimento() {
       <td><div class="mv-corta">${esc(x.r.transportadora || '—')}</div><div class="sub mono">${esc([x.r.placa, x.r.motorista].filter(Boolean).join(' · '))}</div></td>
       <td class="mono">${esc(x.r.armazem || '—')}</td>
       <td>${esc(x.r.chegou_por || '—')}</td>
-      <td class="rc-acoes" ${rcStop}><button class="btn btn-sm btn-ghost" onclick="rcEditar(${x.r.id})">Editar</button></td></tr>`;
+      <td class="rc-acoes" ${rcStop}><button class="btn btn-sm btn-ghost" onclick="rcEditar(${x.r.id})">Editar</button><button class="btn btn-sm btn-ghost rc-excluir" onclick="rcExcluir(${x.r.id})">Excluir</button></td></tr>`;
   };
   const s1 = rcSecao('erp', 'Aguardando entrada no ERP', aguard.length,
     `chegaram e a nota ainda não foi lançada · a mais antiga primeiro · parada = mais de ${RC_HORAS_PARADA} h`,
@@ -355,7 +355,8 @@ function rcAbrir(id) {
       <td class="num">${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}${i.drive ? '' : ' (pavilhão)'}</div>` : ''}</td>
       <td>${i.guardas.length ? i.guardas.map(g => `<span class="mono">${esc(g.posicao)}</span> <span class="sub">${rcQ(g.quantidade)} · ${esc(g.feito_por || '')} · ${rcHora(g.created_at)}</span>`).join('<br>') : '<span class="num-zero">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
-  $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>
+  $('rc-m-pe').innerHTML = `<button class="btn btn-ghost btn-sm rc-excluir" onclick="rcExcluir(${r.id})">Excluir NF</button>
+    ${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>
     <button class="btn btn-sm" onclick="rcEditar(${r.id})">Editar</button>` : ''}
     <button class="btn btn-sm" onclick="rcFechar()">Fechar</button>`;
   abrirModal('modal-rc');
@@ -368,6 +369,19 @@ async function rcCancelar(id) {
   const { error } = await sb.from('recebimento_nf').update({ cancelado:true, cancelado_por:rcQuem(), updated_at:new Date().toISOString() }).eq('id', id);
   if (error) { toast('Não deu para cancelar: ' + error.message, 'err'); return; }
   toast(`Recebimento da NF ${x.nf} cancelado.`, 'ok');
+  rcFechar(); carregarRecebimento(true);
+}
+// Excluir de vez (lançou errado, em duplicidade…). Com item já guardado no
+// drive não exclui: a vaga já foi ocupada no mapa; aí é cancelar.
+async function rcExcluir(id) {
+  const x = (_rc.recs || []).find(r => r.id === id);
+  if (!x) return;
+  const g = (_rc.guardas.get(id) || []).filter(g => g.posicao !== RC_PAVILHAO);
+  if (g.length) { toast(`A NF ${x.nf} já tem item guardado no drive (${g.map(v => v.posicao).slice(0, 3).join(', ')}). Use "Cancelar este recebimento".`, 'err', 7000); return; }
+  if (!confirm(`Excluir a NF ${x.nf} (${x.emitente || 'sem remetente'}) do recebimento?\n\nSome de todas as listas e não dá para desfazer.`)) return;
+  const { error } = await sb.from('recebimento_nf').delete().eq('id', id);
+  if (error) { toast('Não deu para excluir: ' + error.message, 'err', 6000); return; }
+  toast(`NF ${x.nf} excluída do recebimento.`, 'ok');
   rcFechar(); carregarRecebimento(true);
 }
 /* ═══════════ REGISTRAR CHEGADA PELO PAINEL ═══════════
