@@ -22,6 +22,9 @@ const RC_ARMAZENS = ['42', 'D2', '98', 'DE', 'D8', '49', '85', '91', '94', 'D4',
 const RC_ARM_DRIVE = ['96', '42', '48', '49', '85', '91', '94', '98', 'D2', 'D4', 'D5', 'D6', 'D7', 'D8'];
 const RC_PAVILHAO = 'PAVILHÃO';
 const rcNoDrive = a => (typeof ARM_MAPEADOS !== 'undefined' ? ARM_MAPEADOS : RC_ARM_DRIVE).includes(normalizarArmazem(a));
+// Armazém só fiscal (triangulação, compra e venda à ordem): a mercadoria não
+// chega fisicamente, então nota de entrada aqui não pede registro de chegada.
+const RC_ARM_FISCAL = ['96'];
 const RC_HORAS_PARADA = 24;            // chegou e não deu entrada no ERP depois disso: destaque
 const RC_INICIO = '2026-12-09';        // começo do recebimento: nota de entrada antes disso não cobra registro de chegada
 

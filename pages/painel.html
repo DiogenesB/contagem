@@ -616,6 +616,36 @@ td .sub { font-size:.75rem; color:var(--text-3); margin-top:2px; font-weight:400
 .an-carga-b i { display:block; height:100%; background:var(--info); transition:width .2s; }
 .rc-cart.rc-neg b { color:var(--neg); }
 .rc-cart.rc-warn b { color:var(--warn); }
+.rc-cart.rc-info b { color:var(--info); }
+.rc-kpis { grid-template-columns:repeat(6, minmax(0, 1fr)); }
+@media (max-width:1280px) { .rc-kpis { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+@media (max-width:640px) { .rc-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+#page-recebimento .an-ctrl { margin-bottom:14px; }
+#rc-busca { flex:1 1 360px; max-width:520px; }
+.rc-secao { margin-bottom:16px; scroll-margin-top:72px; }
+.rc-secao.rc-s-neg  { box-shadow:inset 3px 0 0 var(--neg); }
+.rc-secao.rc-s-info { box-shadow:inset 3px 0 0 var(--info); }
+.rc-secao.rc-s-warn { box-shadow:inset 3px 0 0 var(--warn); }
+.rc-secao .panel-head { align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.rc-n { display:inline-block; min-width:22px; padding:1px 7px; margin-left:6px; border-radius:999px; background:var(--surface-3); color:var(--text-2); font-size:.75rem; font-weight:600; text-align:center; vertical-align:2px; font-variant-numeric:tabular-nums; }
+.rc-s-neg .rc-n { background:var(--neg-sf); color:var(--neg); }
+.rc-s-info .rc-n { background:var(--info-sf); color:var(--info); }
+.rc-s-warn .rc-n { background:var(--warn-sf); color:var(--warn); }
+.rc-espera { display:inline-block; padding:2px 8px; border-radius:6px; background:var(--surface-3); color:var(--text); font-weight:600; font-size:.8125rem; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.rc-espera.neg { background:var(--neg-sf); color:var(--neg); }
+tr.rc-parada td:first-child { box-shadow:inset 3px 0 0 var(--neg); }
+tr.rc-canc td { color:var(--text-3); }
+.rc-aviso { margin-top:4px; padding:4px 8px; border-radius:6px; background:var(--warn-sf); color:var(--warn); font-size:.75rem; line-height:1.35; max-width:420px; white-space:normal; }
+.rc-aviso b { color:inherit; }
+.rc-prog-td { min-width:150px; }
+.rc-prog { height:6px; border-radius:99px; background:var(--surface-3); overflow:hidden; margin-bottom:3px; }
+.rc-prog i { display:block; height:100%; background:var(--info); border-radius:99px; }
+.rc-acoes { text-align:right; white-space:nowrap; width:1%; }
+.rc-vazio { padding:14px 16px; color:var(--text-3); font-size:.8125rem; }
+.rc-fiscal { border-top:1px solid var(--line); }
+.rc-fiscal summary { padding:10px 16px; cursor:pointer; color:var(--text-2); font-size:.8125rem; }
+.rc-fiscal[open] summary { border-bottom:1px solid var(--line); }
+.rc-hist-ctrl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-left:auto; }
 .rc-filtros { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; flex-basis:100%; }
 .rc-sel { display:flex; flex-direction:column; gap:2px; font-size:.6875rem; color:var(--text-3); text-transform:uppercase; letter-spacing:.04em; }
 .rc-sel select { min-width:150px; max-width:240px; height:32px; padding:0 8px; font-size:.8125rem; text-transform:none; letter-spacing:0; }
@@ -3250,8 +3280,8 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
 <script src="/assets/js/painel/inicio.js?v=1"></script>
 <script src="/assets/js/painel/prioridade.js?v=1"></script>
-<script src="/assets/js/comum/recebimento.js?v=11"></script>
-<script src="/assets/js/painel/recebimento.js?v=12"></script>
+<script src="/assets/js/comum/recebimento.js?v=12"></script>
+<script src="/assets/js/painel/recebimento.js?v=13"></script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
 <script>
