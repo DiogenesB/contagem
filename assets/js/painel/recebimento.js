@@ -184,6 +184,7 @@ function renderRecebimento() {
     && (!f.arm || x.rs.some(r => normalizarArmazem(r.armazem) === f.arm)) && busca(rcNf(x.r.nf), x.r.cli_nome, x.rs.flatMap(r => [r.descricao, r.codigo, r.lote])));
   const fiscal = x => x.rs.every(r => RC_ARM_FISCAL.includes(normalizarArmazem(r.armazem)));
   const semCheg = semTodas.filter(x => !fiscal(x)), semFiscal = semTodas.filter(fiscal);
+  const triang = vis.filter(x => x.st === 'triangulacao' && String(x.r.chegou_em).slice(0, 10) >= rcSemDesde());
 
   // ── números
   const paradas = aguard.filter(x => x.parada);
@@ -207,7 +208,7 @@ function renderRecebimento() {
     return `<tr class="rc-lin${x.parada ? ' rc-parada' : ''}" onclick="rcAbrir(${x.r.id})">
       <td><span class="rc-espera${x.parada ? ' neg' : ''}">${rcHoras(h)}</span><div class="sub mono">${rcHora(x.r.chegou_em)}</div></td>
       <td class="mono"><b>${esc(x.r.nf)}</b>${x.r.serie ? `<span class="sub"> / ${esc(x.r.serie)}</span>` : ''}<div class="sub">${rcFil(x.r.filial)}</div></td>
-      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${esc(x.r.emitente || '—')}</div>${x.r.obs ? `<div class="sub mv-corta" title="${esc(x.r.obs)}">obs.: ${esc(x.r.obs)}</div>` : ''}${rcAvisoSaida(x.r)}</td>
+      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${rcTipoTag(x.r)} ${esc(x.r.emitente || '—')}</div>${x.r.obs ? `<div class="sub mv-corta" title="${esc(x.r.obs)}">obs.: ${esc(x.r.obs)}</div>` : ''}${rcAvisoSaida(x.r)}</td>
       <td><div class="mv-corta">${esc(x.r.transportadora || '—')}</div><div class="sub mono">${esc([x.r.placa, x.r.motorista].filter(Boolean).join(' · '))}</div></td>
       <td class="mono">${esc(x.r.armazem || '—')}</td>
       <td>${esc(x.r.chegou_por || '—')}</td>
@@ -226,7 +227,7 @@ function renderRecebimento() {
     return `<tr class="rc-lin" onclick="rcAbrir(${x.r.id})">
       <td><span class="rc-espera">${rcHoras(rcHorasDesde(x.r.erp_visto_em || x.r.chegou_em))}</span><div class="sub">desde a entrada</div></td>
       <td class="mono"><b>${esc(x.r.nf)}</b><div class="sub">${rcFil(x.r.filial)}</div></td>
-      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${esc(x.r.emitente || '—')}</div><div class="sub">${num(prods)} produto(s) · ${num(lotes)} lote(s)${pav ? ' · tem item para o pavilhão' : ''}</div></td>
+      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${rcTipoTag(x.r)} ${esc(x.r.emitente || '—')}</div><div class="sub">${num(prods)} produto(s) · ${num(lotes)} lote(s)${pav ? ' · tem item para o pavilhão' : ''}</div></td>
       <td class="mono">${esc(x.arms.join(' · '))}${x.armDif ? `<div class="sub num-neg">indicado ${esc(x.r.armazem)}</div>` : ''}</td>
       <td class="rc-prog-td"><div class="rc-prog"><i style="width:${pct}%"></i></div><div class="sub">${rcQ(x.guard)} de ${rcQ(x.tot)} · ${pct}%</div></td>
       <td><div class="sub">chegou ${rcHora(x.r.chegou_em)}</div><div class="sub">ERP em ${rcHoras(x.tempo.ateErp)}</div></td></tr>`;
@@ -239,6 +240,11 @@ function renderRecebimento() {
   const s3 = rcSecao('semcheg', 'Entrou no ERP sem registro de chegada', semCheg.length,
     `nota de entrada de PA e ME lançada desde ${rcDia(rcSemDesde())} que ninguém registrou no celular${(f.transp || f.emit || f.quem) ? ' · escondida com filtro de transportadora, remetente ou quem registrou' : ''}`,
     (semCheg.length ? rcTabSemChegada(semCheg) : rcVazio('Nenhuma: toda nota de entrada tem a chegada registrada.'))
+    + (triang.length ? `<details class="rc-fiscal"><summary>${num(triang.length)} nota(s) marcada(s) como triangulação — fora do recebimento</summary>
+        <div class="tbl-wrap"><table class="tbl rc-tbl"><thead><tr><th>NF</th><th>Remetente</th><th>Arm.</th><th>Marcou</th><th></th></tr></thead><tbody>${triang.map(x => `<tr>
+        <td class="mono"><b>${esc(x.r.nf)}</b><div class="sub">${esc(filialCurta(x.r.filial))}</div></td><td>${esc(x.r.emitente || '—')}</td><td class="mono">${esc(x.r.armazem || '—')}</td>
+        <td>${esc(x.r.chegou_por || '—')}<div class="sub">${rcHora(x.r.chegou_em)}</div></td>
+        <td class="rc-acoes"><button class="btn btn-sm btn-ghost" onclick="rcDesfazerTriang(${x.r.id})">Desfazer</button></td></tr>`).join('')}</tbody></table></div></details>` : '')
     + (semFiscal.length ? `<details class="rc-fiscal"><summary>${num(semFiscal.length)} nota(s) só fiscais no armazém ${RC_ARM_FISCAL.join(', ')} (compra e venda à ordem, triangulação) — não precisam de chegada</summary>${rcTabSemChegada(semFiscal, false)}</details>` : ''),
     semCheg.length ? 'warn' : '');
 
@@ -255,7 +261,7 @@ function renderRecebimento() {
         return `<tr class="rc-lin${x.st === 'cancelada' ? ' rc-canc' : ''}" onclick="rcAbrir(${x.r.id})">
         <td class="mono">${rcHora(x.r.chegou_em)}<div class="sub">${esc(x.r.chegou_por || '')}</div></td>
         <td class="mono"><b>${esc(x.r.nf)}</b><div class="sub">${rcFil(x.r.filial)}</div></td>
-        <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${esc(x.r.emitente || '—')}</div></td>
+        <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${rcTipoTag(x.r)} ${esc(x.r.emitente || '—')}</div></td>
         <td><div class="mv-corta">${esc(x.r.transportadora || '—')}</div><div class="sub mono">${esc(x.r.placa || '')}</div></td>
         <td class="num">${rcHoras(x.tempo.ateErp)}</td><td class="num">${rcHoras(x.tempo.ateGuardar)}</td><td class="num"><b>${rcHoras(x.tempo.total)}</b></td>
         <td class="mono"><div class="mv-corta" title="${esc(vagas.join(' '))}">${esc(vagas.slice(0, 3).join(' · ') || (x.st === 'guardada' ? 'pavilhão' : '—'))}${vagas.length > 3 ? ` +${vagas.length - 3}` : ''}</div></td>
@@ -266,7 +272,7 @@ function renderRecebimento() {
   corpo.innerHTML = s1 + s2 + s3 + s4;
 
   // Excel: tudo o que está na tela, com a seção.
-  const lin = (sec, x) => ({ Secao:sec, Chegada:rcHora(x.r.chegou_em), Registrou:x.r.chegou_por || '', NF:x.r.nf, Serie:x.r.serie, Filial:x.r.filial, Remetente:x.r.emitente,
+  const lin = (sec, x) => ({ Secao:sec, Tipo:RC_TIPOS[x.r.tipo_nota]?.tag || 'Normal', Chegada:rcHora(x.r.chegou_em), Registrou:x.r.chegou_por || '', NF:x.r.nf, Serie:x.r.serie, Filial:x.r.filial, Remetente:x.r.emitente,
     Transportadora:x.r.transportadora, Placa:x.r.placa, Motorista:x.r.motorista, 'Armazém indicado':x.r.armazem,
     'Entrada no ERP':x.erp.length ? 'sim' : 'não', 'Armazém ERP':x.arms.join(' '), 'Lançado por':[...new Set(x.erp.map(e => e.usuario).filter(Boolean))].join(', '),
     Guardado:x.tot ? `${rcQ(x.guard)} de ${rcQ(x.tot)}` : '', Vagas:x.itens.flatMap(i => i.guardas.map(g => g.posicao)).join(' '), Situacao:RC_STATUS[x.st].rot,
@@ -291,7 +297,31 @@ function rcTabSemChegada(ls, comBotao = true) {
       <td><div class="mv-corta">${esc(x.r.cli_nome || '—')}${x.r.cli_uf ? ` <span class="sub">${esc(x.r.cli_uf)}</span>` : ''}</div><div class="sub">${esc(x.r.tes_desc || '')}</div></td>
       <td>${x.rs.map(r => `<div class="mv-corta">${esc(r.descricao || r.codigo)} <span class="sub mono">${esc(r.lote || '')} · ${rcQ(r.quantidade)} ${esc(rcUn(r.um))}</span></div>`).join('')}</td>
       <td class="mono">${esc([...new Set(x.rs.map(r => normalizarArmazem(r.armazem)))].join(' · '))}</td><td>${esc(x.r.usuario || x.r.usuario_import || '—')}</td>
-      ${comBotao ? `<td class="rc-acoes"><button class="btn btn-sm" onclick='rcNovaChegada(${JSON.stringify({ nf:rcNf(x.r.nf), serie:x.r.serie || '', filial:String(x.r.filial || '').trim(), emitente:x.r.cli_nome || '', armazem:normalizarArmazem(x.rs[0].armazem) }).replace(/'/g, '&#39;')})'>Registrar chegada</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+      ${comBotao ? `<td class="rc-acoes"><button class="btn btn-sm btn-ghost" onclick="rcTriangular('${esc(String(x.r.filial || '').trim())}','${esc(rcNf(x.r.nf))}')" title="Nota só fiscal: a mercadoria não chega. Sai do recebimento.">É triangulação</button>
+        <button class="btn btn-sm" onclick='rcNovaChegada(${JSON.stringify({ nf:rcNf(x.r.nf), serie:x.r.serie || '', filial:String(x.r.filial || '').trim(), armazem:normalizarArmazem(x.rs[0].armazem),
+          emitente:x.r.cli_nome || '' }).replace(/'/g, '&#39;')})'>Registrar chegada</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+}
+
+/* Triangulação: nota só fiscal (a mercadoria não chega). Fica gravada
+   como uma "chegada" do tipo triangulação, que tira a nota de todas as
+   listas do recebimento. Desfaz apagando a marca. */
+async function rcTriangular(filial, nf) {
+  const g = rcSemChegada(rcLinhas(), rcSemDesde()).find(x => String(x.r.filial || '').trim() === filial && rcNf(x.r.nf) === nf);
+  if (!g || !confirm(`Marcar a NF ${nf} (${g.r.cli_nome || ''}) como triangulação?\n\nEla sai do recebimento: ninguém precisa registrar chegada nem guardar.`)) return;
+  const agora = new Date().toISOString();
+  const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:g.r.serie || null, emitente:g.r.cli_nome || null, tipo_nota:'triangulacao',
+    armazem:normalizarArmazem(g.rs[0].armazem) || null, chegou_em:agora, chegou_por:rcQuem(), erp_visto_em:agora, obs:'Marcada como triangulação no painel' });
+  if (error) { toast('Não deu para marcar: ' + error.message, 'err', 6000); return; }
+  toast(`NF ${nf} marcada como triangulação.`, 'ok');
+  carregarRecebimento(true);
+}
+async function rcDesfazerTriang(id) {
+  const r = (_rc.recs || []).find(x => x.id === id);
+  if (!r || !confirm(`Desfazer a triangulação da NF ${r.nf}? Ela volta para "Entrou no ERP sem chegada".`)) return;
+  const { error } = await sb.from('recebimento_nf').delete().eq('id', id).eq('tipo_nota', 'triangulacao');
+  if (error) { toast('Não deu para desfazer: ' + error.message, 'err', 6000); return; }
+  toast(`NF ${r.nf} voltou para o recebimento.`, 'ok');
+  carregarRecebimento(true);
 }
 
 /* ═══════════ DETALHE DA NOTA ═══════════ */
@@ -301,7 +331,7 @@ function rcAbrir(id) {
   _rc.aberto = x.r.id;
   const r = x.r;
   const info = (rot, v) => v ? `<div class="rc-inf"><span>${rot}</span><b>${v}</b></div>` : '';
-  $('rc-m-tit').innerHTML = `NF ${esc(r.nf)}${r.serie ? ` / ${esc(r.serie)}` : ''} · ${esc(r.emitente || 'remetente não informado')} ${rcTag(x.st)}`;
+  $('rc-m-tit').innerHTML = `NF ${esc(r.nf)}${r.serie ? ` / ${esc(r.serie)}` : ''} · ${esc(r.emitente || 'remetente não informado')} ${rcTipoTag(r)} ${rcTag(x.st)}`;
   $('rc-m-sub').innerHTML = `${rcFil(r.filial)}${x.erp.length ? ` · lançada por ${esc([...new Set(x.erp.map(e => e.usuario || e.usuario_import).filter(Boolean))].join(', ') || '—')} · ${esc([...new Set(x.erp.map(e => e.tes_desc).filter(Boolean))].join(', '))}` : ''}`;
   $('rc-m-corpo').innerHTML = `
     <div class="rc-infs">
@@ -361,7 +391,8 @@ async function rcNovaChegada(pre = {}, editId = null) {
   const clientes = rcSugestoes('cliente', _rc.recs || []);
   const transps = rcSugestoes('transportadora', _rc.recs || []);
   const filiais = (typeof FILIAIS !== 'undefined' ? FILIAIS : []).map(f => `<option value="${f.codigos[0]}" ${f.codigos.includes(pre.filial) ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
-  const cliente = !!pre.emitente && !doGrupo;
+  const tipo = RC_TIPOS[pre.tipo_nota] ? pre.tipo_nota : 'normal';
+  const cliente = tipo !== 'normal' || (!!pre.emitente && !doGrupo);
   $('rc-m-tit').innerHTML = editId ? `Editar chegada da NF ${esc(pre.nf)}` : 'Registrar chegada de nota';
   $('rc-m-sub').innerHTML = editId ? `Registrada por ${esc(pre.chegou_por || '—')} em ${rcHora(pre.chegou_em)}. Quem corrige fica gravado com o seu nome.`
     : 'Só notas de PA e ME. Quem registra fica gravado com o seu nome.';
@@ -370,13 +401,15 @@ async function rcNovaChegada(pre = {}, editId = null) {
     <label><span>Série <span class="opt">(opcional)</span></span><input type="text" id="rc-c-serie" value="${esc(pre.serie || '')}"></label>
     <label>Filial que recebe *<select id="rc-c-fil"><option value="">Escolha…</option>${filiais}</select></label>
     <label>Chegou em *<input type="datetime-local" id="rc-c-quando" value="${local}" max="${max}"></label>
-    <label class="rc-full">Remetente (quem mandou) *
-      <select id="rc-c-rem" onchange="$('rc-c-cli').hidden=this.value!=='__cliente'">
+    <label class="rc-full">Tipo de nota *
+      <select id="rc-c-tipo" onchange="rcAjustaTipo()">${Object.entries(RC_TIPOS).map(([v, t]) => `<option value="${v}" ${tipo === v ? 'selected' : ''}>${esc(t.rot)}</option>`).join('')}</select></label>
+    <label class="rc-full" id="rc-c-remlab" ${tipo !== 'normal' ? 'hidden' : ''}>Remetente (quem mandou) *
+      <select id="rc-c-rem" onchange="rcAjustaTipo()">
         <option value="">Escolha…</option>
         ${RC_REMETENTES.map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map(n => `<option ${pre.emitente === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('')}
-        <option value="__cliente" ${cliente ? 'selected' : ''}>Cliente (digitar o nome)</option>
+        <option value="__cliente" ${tipo === 'normal' && cliente ? 'selected' : ''}>Cliente (digitar o nome)</option>
       </select></label>
-    <label class="rc-full" id="rc-c-cli" ${cliente ? '' : 'hidden'}>Nome do cliente *<input type="text" id="rc-c-emit" list="rc-dl-cli" autocomplete="off" value="${esc(cliente ? pre.emitente : '')}" placeholder="escolha ou digite um novo" style="text-transform:uppercase">
+    <label class="rc-full" id="rc-c-cli" ${cliente ? '' : 'hidden'}><span id="rc-c-clirot">${esc(RC_TIPOS[tipo].cliente || 'Nome do cliente')} *</span><input type="text" id="rc-c-emit" list="rc-dl-cli" autocomplete="off" value="${esc(cliente ? pre.emitente : '')}" placeholder="escolha ou digite um novo" style="text-transform:uppercase">
       <datalist id="rc-dl-cli">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <label>Transportadora<input type="text" id="rc-c-transp" list="rc-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova" style="text-transform:uppercase" value="${esc(pre.transportadora || '')}"><datalist id="rc-dl-transp">${transps.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <label>Placa<input type="text" id="rc-c-placa" autocomplete="off" style="text-transform:uppercase" value="${esc(pre.placa || '')}"></label>
@@ -391,16 +424,24 @@ async function rcNovaChegada(pre = {}, editId = null) {
   abrirModal('modal-rc');
   setTimeout(() => (editId ? $('rc-c-nf') : pre.nf ? $('rc-c-transp') : $('rc-c-nf'))?.focus(), 80);
 }
+// Recusa / devolução: o remetente é o cliente (digitado).
+function rcAjustaTipo() {
+  const tipo = $('rc-c-tipo').value, t = RC_TIPOS[tipo];
+  $('rc-c-remlab').hidden = tipo !== 'normal';
+  $('rc-c-cli').hidden = tipo === 'normal' && $('rc-c-rem').value !== '__cliente';
+  $('rc-c-clirot').textContent = (t.cliente || 'Nome do cliente') + ' *';
+}
 async function rcSalvarChegada() {
   const nf = rcNf($('rc-c-nf').value);
   const filial = $('rc-c-fil').value;
-  const rem = $('rc-c-rem').value;
+  const tipo = $('rc-c-tipo').value || 'normal';
+  const rem = tipo === 'normal' ? $('rc-c-rem').value : '__cliente';
   const emit = rem === '__cliente' ? rcNomeCad($('rc-c-emit').value) : rem;
   const transp = rcNomeCad($('rc-c-transp').value);
   const quando = $('rc-c-quando').value ? new Date($('rc-c-quando').value) : null;
   if (!nf) { toast('Digite o número da NF.', 'err'); $('rc-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
-  if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); return; }
+  if (!emit) { toast(tipo !== 'normal' ? `Digite o ${RC_TIPOS[tipo].cliente.toLowerCase()}.` : rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); $('rc-c-emit')?.focus(); return; }
   if (!quando || isNaN(quando)) { toast('Informe quando chegou.', 'err'); return; }
   if (quando.getTime() > Date.now() + 60e3) { toast('A chegada não pode ser no futuro.', 'err'); return; }
   const editId = _rc.editando;
@@ -411,7 +452,7 @@ async function rcSalvarChegada() {
     if (eB) throw eB;
     const ja = (data || []).filter(r => r.id !== editId)[0];
     if (ja && !confirm(`A NF ${nf} já teve a chegada registrada em ${rcHora(ja.chegou_em)}${ja.chegou_por ? ' por ' + ja.chegou_por : ''} (${ja.emitente || ''}).\n\nÉ outra nota com o mesmo número (outro remetente)?`)) { $('rc-c-ok').disabled = false; return; }
-    const dados = { filial, nf, serie:$('rc-c-serie').value.trim() || null, emitente:emit,
+    const dados = { filial, nf, serie:$('rc-c-serie').value.trim() || null, emitente:emit, tipo_nota:tipo,
       transportadora:transp || null, placa:$('rc-c-placa').value.trim().toUpperCase() || null, motorista:$('rc-c-mot').value.trim() || null,
       armazem:$('rc-c-arm').value || null, obs:$('rc-c-obs').value.trim() || null, chegou_em:quando.toISOString() };
     const erpNota = rcErpDaNota({ filial, nf, emitente:emit }, _rc.erpIdx);

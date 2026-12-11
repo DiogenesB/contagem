@@ -136,7 +136,17 @@ function rcItens(erp, guardas) {
 }
 
 /* ═══════════ STATUS ═══════════ */
+// Tipo da nota na chegada. Recusa: o remetente é o cliente que recusou.
+// Triangulação só se marca no painel (nota fiscal que não chega) e tira
+// a nota do recebimento.
+const RC_TIPOS = {
+  normal:       { rot:'Normal' },
+  recusa:       { rot:'Recusa (cliente recusou a entrega)', cliente:'Cliente que recusou', tag:'Recusa' },
+};
+const rcTriang = r => r?.tipo_nota === 'triangulacao';
+const rcTipoTag = r => RC_TIPOS[r?.tipo_nota]?.tag ? `<span class="tag t-warn rc-tipo">${RC_TIPOS[r.tipo_nota].tag}</span>` : '';
 const RC_STATUS = {
+  triangulacao: { rot:'Triangulação (sem chegada)', cls:'mute', ordem:10 },
   cancelada:  { rot:'Cancelada',                 cls:'mute', ordem:9 },
   erp:        { rot:'Aguardando entrada no ERP', cls:'alt',  ordem:2 },
   guardar:    { rot:'Para guardar',              cls:'info', ordem:1 },
@@ -144,11 +154,12 @@ const RC_STATUS = {
 };
 function rcStatus(rec, itens) {
   if (rec.cancelado) return 'cancelada';
+  if (rcTriang(rec)) return 'triangulacao';
   if (!itens?.length) return 'erp';
   return itens.some(i => i.falta > 0.001) ? 'guardar' : 'guardada';
 }
 // Chegou há mais de RC_HORAS_PARADA e ainda não deu entrada no ERP.
-const rcParada = (rec, itens) => !rec.cancelado && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
+const rcParada = (rec, itens) => !rec.cancelado && !rcTriang(rec) && rec.chegou_em && !itens?.length && Date.now() - new Date(rec.chegou_em).getTime() > RC_HORAS_PARADA * 3600e3;
 
 /* ═══════════ TEMPOS ═══════════
    chegada   recebimento_nf.chegou_em (o conferente registrou)

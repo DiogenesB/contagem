@@ -610,7 +610,7 @@ async function anRcCarregar(de, ate, chave) {
   _anRc.carregando = true;
   try {
     const fim = new Date(ate); fim.setDate(fim.getDate() + 1);
-    const recs = await buscarTudo(() => sb.from('recebimento_nf').select('*').eq('cancelado', false).gte('chegou_em', anIso(de)).lt('chegou_em', anIso(fim)));
+    const recs = (await buscarTudo(() => sb.from('recebimento_nf').select('*').eq('cancelado', false).gte('chegou_em', anIso(de)).lt('chegou_em', anIso(fim)))).filter(r => !rcTriang(r));
     const ids = recs.map(r => r.id), guardas = [];
     for (let i = 0; i < ids.length; i += 150)
       guardas.push(...await buscarTudo(() => sb.from('recebimento_guarda').select('*').in('rec_id', ids.slice(i, i + 150))));

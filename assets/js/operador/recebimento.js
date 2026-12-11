@@ -24,7 +24,7 @@ async function carregarRecebimentoOp() {
   const el = $('ro-lista');
   if (!_ro.carregado && el) el.innerHTML = '<div class="empty"><div class="empty-icon">⏳</div><div class="empty-txt">Carregando…</div></div>';
   try {
-    const recs = await buscarTudo(() => sb.from('recebimento_nf').select('*').eq('cancelado', false).gte('chegou_em', roIso(90)));
+    const recs = (await buscarTudo(() => sb.from('recebimento_nf').select('*').eq('cancelado', false).gte('chegou_em', roIso(90)))).filter(r => !rcTriang(r));
     const ids = recs.map(r => r.id);
     const guardas = [];
     for (let i = 0; i < ids.length; i += 150)
@@ -79,7 +79,7 @@ function roCardNota(x) {
   const parada = rcParada(r, x.itens);
   return `<article class="ro-item st-${parada ? 'neg' : st.cls}">
     <div class="li-top"><div class="li-body">
-      <div class="li-nome">NF ${esc(r.nf)}${r.serie ? '/' + esc(r.serie) : ''} · ${esc(r.emitente || '—')}</div>
+      <div class="li-nome">NF ${esc(r.nf)}${r.serie ? '/' + esc(r.serie) : ''} · ${esc(r.emitente || '—')} ${rcTipoTag(r)}</div>
       <div class="li-meta">${esc(r.transportadora || 'transportadora não informada')}${r.placa ? ' · ' + esc(r.placa) : ''}${r.armazem ? ' · arm. ' + esc(r.armazem) : ''}</div>
     </div><span class="pill ro-pill-${parada ? 'neg' : st.cls}">${esc(parada ? 'Parada no ERP' : st.rot)}</span></div>
     <div class="ro-meta">${roFil(r.filial)} <span class="li-ts">chegou ${rcHora(r.chegou_em)}${r.chegou_por ? ' · ' + esc(r.chegou_por) : ''}</span></div>
@@ -87,7 +87,7 @@ function roCardNota(x) {
 }
 function roCardGuardar(x) {
   return `<article class="ro-item st-info">
-    <div class="li-top"><div class="li-body"><div class="li-nome">NF ${esc(x.r.nf)} · ${esc(x.r.emitente || '')}</div>
+    <div class="li-top"><div class="li-body"><div class="li-nome">NF ${esc(x.r.nf)} · ${esc(x.r.emitente || '')} ${rcTipoTag(x.r)}</div>
       <div class="li-meta">deu entrada no ERP · ${roFil(x.r.filial)}</div></div></div>
     ${x.itens.map(i => `<div class="ro-gi ${i.falta > 0.001 ? '' : 'feito'}">
       <div class="li-body"><div class="ro-gi-n">${esc(i.descricao || i.codigo)}</div>
@@ -129,13 +129,15 @@ async function roChegada() {
       <div class="field"><label for="ro-c-serie">Série <span class="opt">(opcional)</span></label><input type="text" id="ro-c-serie" inputmode="numeric"></div>
     </div>
     <div class="field"><label for="ro-c-fil">Filial que recebe *</label><select id="ro-c-fil"><option value="">Escolha…</option>${filiais}</select></div>
-    <div class="field"><label for="ro-c-rem">Remetente (quem mandou) *</label>
+    <div class="field"><label>Tipo de nota *</label>
+      <div class="seg ro-tipo" id="ro-c-tipo" data-v="normal">${Object.entries(RC_TIPOS).map(([v, t]) => `<button type="button" class="${v === 'normal' ? 'active' : ''}" data-v="${v}" onclick="roTipo('${v}')">${v === 'normal' ? 'Normal' : esc(t.tag)}</button>`).join('')}</div></div>
+    <div class="field" id="ro-c-remcampo"><label for="ro-c-rem">Remetente (quem mandou) *</label>
       <select id="ro-c-rem" onchange="const c=this.value==='__cliente';$('ro-c-cli').hidden=!c;if(c)setTimeout(()=>$('ro-c-emit').focus(),50)">
         <option value="">Escolha…</option>
         ${RC_REMETENTES.map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map(n => `<option>${esc(n)}</option>`).join('')}</optgroup>`).join('')}
         <option value="__cliente">Cliente (digitar o nome)</option>
       </select></div>
-    <div class="field" id="ro-c-cli" hidden><label for="ro-c-emit">Nome do cliente *</label><input type="text" id="ro-c-emit" class="inp-up" list="ro-dl-emit" autocomplete="off" placeholder="escolha ou digite um novo"><datalist id="ro-dl-emit">${clientes}</datalist></div>
+    <div class="field" id="ro-c-cli" hidden><label for="ro-c-emit" id="ro-c-clirot">Nome do cliente *</label><input type="text" id="ro-c-emit" class="inp-up" list="ro-dl-emit" autocomplete="off" placeholder="escolha ou digite um novo"><datalist id="ro-dl-emit">${clientes}</datalist></div>
     <div class="field"><label for="ro-c-transp">Transportadora</label><input type="text" id="ro-c-transp" class="inp-up" list="ro-dl-transp" autocomplete="off" placeholder="escolha ou digite uma nova"><datalist id="ro-dl-transp">${opcoes('transportadora')}</datalist></div>
     <div class="ro-grid2">
       <div class="field"><label for="ro-c-placa">Placa</label><input type="text" id="ro-c-placa" class="inp-up" autocomplete="off"></div>
@@ -146,15 +148,25 @@ async function roChegada() {
     <div class="modal-foot"><button class="btn btn-ghost narrow" onclick="roFecharModal()">Cancelar</button><button class="btn btn-primary" id="ro-c-ok" onclick="roSalvarChegada()">Registrar chegada</button></div>`);
   setTimeout(() => $('ro-c-nf')?.focus(), 80);
 }
+// Recusa / devolução: some o remetente, o cliente passa a ser o remetente.
+function roTipo(v) {
+  const box = $('ro-c-tipo'); box.dataset.v = v;
+  box.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  $('ro-c-remcampo').hidden = v !== 'normal';
+  $('ro-c-cli').hidden = v === 'normal' && $('ro-c-rem').value !== '__cliente';
+  $('ro-c-clirot').textContent = (RC_TIPOS[v].cliente || 'Nome do cliente') + ' *';
+  if (v !== 'normal') setTimeout(() => $('ro-c-emit').focus(), 50);
+}
 async function roSalvarChegada() {
   const nf = rcNf($('ro-c-nf').value);
   const filial = $('ro-c-fil').value;
-  const rem = $('ro-c-rem').value;
+  const tipo = $('ro-c-tipo')?.dataset.v || 'normal';
+  const rem = tipo === 'normal' ? $('ro-c-rem').value : '__cliente';
   const emit = rem === '__cliente' ? rcNomeCad($('ro-c-emit').value) : rem;
   const transp = rcNomeCad($('ro-c-transp').value);
   if (!nf) { toast('Digite o número da NF.', 'err'); $('ro-c-nf').focus(); return; }
   if (!filial) { toast('Escolha a filial que recebe.', 'err'); return; }
-  if (!emit) { toast(rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); (rem === '__cliente' ? $('ro-c-emit') : $('ro-c-rem')).focus(); return; }
+  if (!emit) { toast(tipo !== 'normal' ? `Digite o ${RC_TIPOS[tipo].cliente.toLowerCase()}.` : rem === '__cliente' ? 'Digite o nome do cliente.' : 'Escolha o remetente.', 'err'); (rem === '__cliente' ? $('ro-c-emit') : $('ro-c-rem')).focus(); return; }
   $('ro-c-ok').disabled = true;
   try {
     // A mesma NF já chegou? Pode ser outro remetente com o mesmo número: pergunta.
@@ -163,7 +175,7 @@ async function roSalvarChegada() {
     const ja = (data || [])[0];
     if (ja && !confirm(`A NF ${nf} já teve a chegada registrada em ${rcHora(ja.chegou_em)}${ja.chegou_por ? ' por ' + ja.chegou_por : ''} (${ja.emitente || ''}).\n\nÉ outra nota com o mesmo número (outro remetente)?`)) { $('ro-c-ok').disabled = false; return; }
     const agora = new Date().toISOString();
-    const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('ro-c-serie').value.trim() || null, emitente:emit,
+    const { error } = await sb.from('recebimento_nf').insert({ filial, nf, serie:$('ro-c-serie').value.trim() || null, emitente:emit, tipo_nota:tipo,
       transportadora:transp || null, placa:$('ro-c-placa').value.trim().toUpperCase() || null,
       motorista:$('ro-c-mot').value.trim() || null, armazem:$('ro-c-arm').value || null, obs:$('ro-c-obs').value.trim() || null,
       chegou_em:agora, chegou_por:roQuem(),
