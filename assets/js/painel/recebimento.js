@@ -42,17 +42,6 @@ async function carregarRecebimento(forcar = false) {
       for (const g of guardas) (_rc.guardas.get(g.rec_id) || _rc.guardas.set(g.rec_id, []).get(g.rec_id)).push(g);
       _rc.erpRows = erp.filter(r => typeof resolverFilial !== 'function' || resolverFilial(r.filial));
       _rc.erpIdx = rcIndexarErp(_rc.erpRows);
-      // Nota esperando o ERP cujo número existe como SAÍDA: quase sempre é
-      // recusa (a mercadoria voltou na nota de venda) esperando a devolução.
-      _rc.saidas = new Map();
-      const esperando = recs.filter(r => !r.cancelado && !rcErpDaNota(r, _rc.erpIdx).length && rcNf(r.nf));
-      const nfs = [...new Set(esperando.map(r => rcNf(r.nf).padStart(9, '0')))];
-      if (nfs.length) {
-        try {
-          const sai = await buscarTudo(() => sb.from('erp_mov').select('filial, nf, emissao, cli_nome, tes_desc, armazem').eq('tipo_mov', 'Saída').in('nf', nfs));
-          for (const r of sai) { const k = `${String(r.filial || '').trim()}|${rcNf(r.nf)}`; if (!_rc.saidas.has(k)) _rc.saidas.set(k, r); }
-        } catch { /* só um aviso a mais */ }
-      }
       _rc.erro = null;
       _rc.carregado = Date.now();
     } catch (e) { _rc.erro = e; }
@@ -128,14 +117,6 @@ const rcHorasDesde = iso => iso ? Math.max(0, (Date.now() - new Date(iso)) / 360
 const rcSemDesde = () => [RC_INICIO, rcIsoDias(30)].sort().pop();
 const rcStop = 'onclick="event.stopPropagation()"';
 
-// Aviso da nota que espera o ERP: o número existe no ERP como venda (recusa).
-function rcAvisoSaida(r) {
-  const s = _rc.saidas?.get(`${String(r.filial || '').trim()}|${rcNf(r.nf)}`);
-  if (!s) return '';
-  return `<div class="rc-aviso" title="${esc(s.tes_desc || '')}">No ERP essa NF é uma <b>venda</b> de ${rcDia(s.emissao)} para ${esc(s.cli_nome || '—')}.
-    Se é recusa, ela só aparece aqui quando a devolução for lançada com esse número.</div>`;
-}
-
 function renderRecebimento() {
   const corpo = $('rc-corpo');
   if (!_rc.erro && _rc.recs) rcBadge(rcLinhas().filter(x => x.parada).length);
@@ -208,7 +189,7 @@ function renderRecebimento() {
     return `<tr class="rc-lin${x.parada ? ' rc-parada' : ''}" onclick="rcAbrir(${x.r.id})">
       <td><span class="rc-espera${x.parada ? ' neg' : ''}">${rcHoras(h)}</span><div class="sub mono">${rcHora(x.r.chegou_em)}</div></td>
       <td class="mono"><b>${esc(x.r.nf)}</b>${x.r.serie ? `<span class="sub"> / ${esc(x.r.serie)}</span>` : ''}<div class="sub">${rcFil(x.r.filial)}</div></td>
-      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${rcTipoTag(x.r)} ${esc(x.r.emitente || '—')}</div>${x.r.obs ? `<div class="sub mv-corta" title="${esc(x.r.obs)}">obs.: ${esc(x.r.obs)}</div>` : ''}${rcAvisoSaida(x.r)}</td>
+      <td><div class="mv-corta" title="${esc(x.r.emitente || '')}">${rcTipoTag(x.r)} ${esc(x.r.emitente || '—')}</div>${x.r.obs ? `<div class="sub mv-corta" title="${esc(x.r.obs)}">obs.: ${esc(x.r.obs)}</div>` : ''}</td>
       <td><div class="mv-corta">${esc(x.r.transportadora || '—')}</div><div class="sub mono">${esc([x.r.placa, x.r.motorista].filter(Boolean).join(' · '))}</div></td>
       <td class="mono">${esc(x.r.armazem || '—')}</td>
       <td>${esc(x.r.chegou_por || '—')}</td>
@@ -354,7 +335,7 @@ function rcAbrir(id) {
       <td class="num"><b>${rcQ(i.quantidade)}</b> <small class="sa-un">${esc(i.un)}</small></td>
       <td class="num">${rcQ(i.guardado)}${i.falta > 0.001 ? `<div class="sub num-neg">falta ${rcQ(i.falta)}${i.drive ? '' : ' (pavilhão)'}</div>` : ''}</td>
       <td>${i.guardas.length ? i.guardas.map(g => `<span class="mono">${esc(g.posicao)}</span> <span class="sub">${rcQ(g.quantidade)} · ${esc(g.feito_por || '')} · ${rcHora(g.created_at)}</span>`).join('<br>') : '<span class="num-zero">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
-      : `${rcAvisoSaida(r)}<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
+      : `<div class="hj-vazio">A nota ainda não deu entrada no ERP. Os itens aparecem aqui quando o robô das movimentações trouxer a nota lançada.</div>`}`;
   $('rc-m-pe').innerHTML = `${!r.cancelado ? `<button class="btn btn-ghost btn-sm" onclick="rcCancelar(${r.id})">Cancelar este recebimento</button>
     <button class="btn btn-sm" onclick="rcEditar(${r.id})">Editar</button>` : ''}
     <button class="btn btn-sm" onclick="rcFechar()">Fechar</button>`;
