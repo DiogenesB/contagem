@@ -164,7 +164,7 @@ function renderRecebimento() {
   const semTodas = (f.transp || f.emit || f.quem) ? [] : rcSemChegada(todas, rcSemDesde()).filter(x => (!f.filial || String(x.r.filial).trim() === f.filial)
     && (!f.arm || x.rs.some(r => normalizarArmazem(r.armazem) === f.arm)) && busca(rcNf(x.r.nf), x.r.cli_nome, x.rs.flatMap(r => [r.descricao, r.codigo, r.lote])));
   const fiscal = x => x.rs.every(r => RC_ARM_FISCAL.includes(normalizarArmazem(r.armazem)));
-  const semCheg = semTodas.filter(x => !fiscal(x)), semFiscal = semTodas.filter(fiscal);
+  const semCheg = semTodas.filter(x => !fiscal(x));  // armazém 96 (só fiscal) nem aparece
   const triang = vis.filter(x => x.st === 'triangulacao' && String(x.r.chegou_em).slice(0, 10) >= rcSemDesde());
 
   // ── números
@@ -177,7 +177,7 @@ function renderRecebimento() {
     ${kpi('erp', 'Aguardando entrada no ERP', num(aguard.length), paradas.length ? `<span class="num-neg">${num(paradas.length)} parada(s) há mais de ${RC_HORAS_PARADA} h</span>`
       : aguard.length ? `a mais antiga chegou há ${rcHoras(rcHorasDesde(aguard[0].r.chegou_em))}` : 'nenhuma esperando', paradas.length ? 'rc-neg' : '')}
     ${kpi('guardar', 'Para guardar', num(guardar.length), guardar.length ? `${rcQ(faltaGuardar)} un. faltando no drive` : 'tudo guardado', guardar.length ? 'rc-info' : '')}
-    ${kpi('semcheg', 'Entrou no ERP sem chegada', num(semCheg.length), semCheg.length ? 'ninguém registrou no celular' : `nada pendente${semFiscal.length ? ` · ${num(semFiscal.length)} só fiscal (96)` : ''}`, semCheg.length ? 'rc-warn' : '')}
+    ${kpi('semcheg', 'Entrou no ERP sem chegada', num(semCheg.length), semCheg.length ? 'ninguém registrou no celular' : 'nada pendente', semCheg.length ? 'rc-warn' : '')}
     ${kpi('hist', 'Guardadas', num(hist.filter(x => x.st === 'guardada').length), perTxt)}
     ${kpi('hist', 'Chegada → ERP', rcHoras(medErp), `mediana · ${perTxt}`)}
     ${kpi('hist', 'ERP → guardado', rcHoras(medGuard), `mediana · ${perTxt}`)}
@@ -226,7 +226,7 @@ function renderRecebimento() {
         <td class="mono"><b>${esc(x.r.nf)}</b><div class="sub">${esc(filialCurta(x.r.filial))}</div></td><td>${esc(x.r.emitente || '—')}</td><td class="mono">${esc(x.r.armazem || '—')}</td>
         <td>${esc(x.r.chegou_por || '—')}<div class="sub">${rcHora(x.r.chegou_em)}</div></td>
         <td class="rc-acoes"><button class="btn btn-sm btn-ghost" onclick="rcDesfazerTriang(${x.r.id})">Desfazer</button></td></tr>`).join('')}</tbody></table></div></details>` : '')
-    + (semFiscal.length ? `<details class="rc-fiscal"><summary>${num(semFiscal.length)} nota(s) só fiscais no armazém ${RC_ARM_FISCAL.join(', ')} (compra e venda à ordem, triangulação) — não precisam de chegada</summary>${rcTabSemChegada(semFiscal, false)}</details>` : ''),
+    ,
     semCheg.length ? 'warn' : '');
 
   // ── 4. histórico
