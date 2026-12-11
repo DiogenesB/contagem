@@ -14,7 +14,7 @@
    (sql/migracao-recebimento.sql). Depende de: comum.js.
    ═══════════════════════════════════════════════════════════════ */
 
-const RC_ARMAZENS = ['42', 'D2', '48', '98', 'DE', 'D8', '49', '85', '91', '94', 'D4', 'D5', 'D6', 'D7'];
+const RC_ARMAZENS = ['42', '48', '49', '85', '91', '94', '98', 'D2', 'D4', 'D5', 'D6', 'D7', 'D8', 'DE'];
 // Armazéns que ficam no drive (mapa). O que entra em outro (DE, descarte de
 // clientes; CE…) também é puxado para o pavilhão, mas sem vaga: o conferente
 // só confirma a quantidade levada (guarda com posição RC_PAVILHAO, sem mapa).
