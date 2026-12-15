@@ -33,6 +33,29 @@ function anJanela(p) {
   return { de:menos(n - 1), ate:h };
 }
 const anDias = (de, ate) => Math.round((ate - de) / 864e5) + 1;
+// Com o que comparar ("▲ 12% vs. …"):
+//   Este mês     → o mesmo pedaço do mês passado (1 até o mesmo dia)
+//   Mês passado  → o mês antes dele, inteiro
+//   o resto      → o mesmo número de dias logo antes (hoje → ontem)
+function anJanelaAnterior(p = _an.periodo) {
+  const { de, ate } = anJanela(p);
+  if (p === 'mes') {
+    const fimMes = new Date(de.getFullYear(), de.getMonth(), 0);
+    return { de:new Date(de.getFullYear(), de.getMonth() - 1, 1),
+      ate:new Date(de.getFullYear(), de.getMonth() - 1, Math.min(ate.getDate(), fimMes.getDate())) };
+  }
+  if (p === 'mesant') return { de:new Date(de.getFullYear(), de.getMonth() - 1, 1), ate:new Date(de.getFullYear(), de.getMonth(), 0) };
+  const b = new Date(de); b.setDate(b.getDate() - 1);
+  const a = new Date(b); a.setDate(a.getDate() - (anDias(de, ate) - 1));
+  return { de:a, ate:b };
+}
+const anDM = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+function anAnteriorTxt() {
+  const { de, ate } = anJanelaAnterior();
+  if (_an.periodo === 'hoje') return `ontem (${anDM(de)}, dia inteiro)`;
+  if (_an.periodo === 'mesant') return de.toLocaleDateString('pt-BR', { month:'long' });
+  return anIso(de) === anIso(ate) ? anDM(de) : `${anDM(de)}–${anDM(ate)}`;
+}
 
 /* ═══════════ CARGA ═══════════ */
 /* A tela guarda as linhas já baixadas (_an.cDe … _an.cAte). Trocar o
@@ -87,7 +110,7 @@ async function carregarAnalista(forcar = false) {
   const { de, ate } = anJanela(_an.periodo);
   const len = anDias(de, ate);
   const h0 = new Date(); const iniMesAnt = new Date(h0.getFullYear(), h0.getMonth() - 1, 1);
-  const ini = new Date(Math.min(de.getTime() - len * 864e5, Date.now() - 31 * 864e5, iniMesAnt.getTime()));
+  const ini = new Date(Math.min(anJanelaAnterior().de.getTime(), de.getTime() - len * 864e5, Date.now() - 31 * 864e5, iniMesAnt.getTime()));
   const precisaDe = anIso(ini), precisaAte = anIso(ate);
   const velho = Date.now() - _an.carregado > 5 * 60e3;
   const cobre = _an.rows && !_an.erro && _an.cDe <= precisaDe && _an.cAte >= precisaAte;
@@ -148,9 +171,7 @@ function anSet(campo, v) { _an[campo] = v; renderAnalista(); }
 
 // Linhas do período (e do período anterior, para comparar).
 function anLinhas(anterior = false) {
-  const { de, ate } = anJanela(_an.periodo);
-  let a = de, b = ate;
-  if (anterior) { const len = anDias(de, ate); b = new Date(de.getTime() - 864e5); a = new Date(b.getTime() - (len - 1) * 864e5); }
+  const { de:a, ate:b } = anterior ? anJanelaAnterior() : anJanela(_an.periodo);
   const ia = anIso(a), ib = anIso(b);
   return (_an.rows || []).filter(r => {
     const d = String(r.emissao).slice(0, 10);
@@ -180,10 +201,11 @@ const anRc = v => { v = Number(v) || 0; return v >= 1e6 ? `R$ ${num1(v / 1e6)} m
 const anUnsDe = o => [...new Set([...AN_UNS, ...Object.keys(o.q)])].filter(u => o.q[u]);
 const anQtdTxt = o => anUnsDe(o).map(u => `${anQ(o.q[u])} ${esc(u)}`).join(' · ') || '—';
 function anVar(a, b) {
-  if (!b) return a ? '<span class="an-var">novo</span>' : '';
+  const vs = anAnteriorTxt();
+  if (!b) return a ? `<span class="an-var" title="Nada em ${esc(vs)}">novo · nada em ${esc(vs)}</span>` : '';
   const p = (a - b) / b * 100;
-  if (Math.abs(p) < 0.5) return '<span class="an-var">igual ao período anterior</span>';
-  return `<span class="an-var ${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'} ${num1(Math.abs(p))}% vs. período anterior</span>`;
+  if (Math.abs(p) < 0.5) return `<span class="an-var">igual a ${esc(vs)}</span>`;
+  return `<span class="an-var ${p > 0 ? 'up' : 'down'}" title="Comparado com ${esc(vs)}">${p > 0 ? '▲' : '▼'} ${num1(Math.abs(p))}% vs. ${esc(vs)}</span>`;
 }
 // Saída interna + entrada interna da mesma sequência = uma transferência.
 function anTransferencias(ls) {
