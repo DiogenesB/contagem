@@ -104,12 +104,20 @@ CUIDADOS
     planilha (como o "Geral"). Importar um armazém à mão no painel vale
     até o próximo envio do robô.
   - Não deixe a planilha do robô aberta por alguém: o robô salva o
-    arquivo depois de atualizar. Por isso, use uma cópia só dele.
+    arquivo depois de atualizar. Por isso, use uma cópia só dele. (Se
+    estiver aberta, ele segue sem salvar e anota um aviso no log.)
 
 SE PARAR DE ATUALIZAR — veja o atualizar-saldo.log
   - "A consulta não atualizou": ERP fora do ar ou senha da conexão
     expirou. Abra a planilha, Dados > Atualizar Tudo, salve a senha.
   - "Coluna ... não encontrada": a consulta mudou o nome de uma coluna.
+  - "Excel deu erro ao atualizar a consulta ... (0x800A03EC)": o Excel
+    não conseguiu buscar no ERP (fora do ar, rede, senha da conexão). O
+    robô já tentou 2 vezes; na próxima rodada tenta de novo. Se repetir
+    a manhã toda, abra a planilha, Dados > Atualizar Tudo e veja a
+    mensagem do Excel.
+  - "Excel deu erro ao abrir a planilha (0x800A03EC)": arquivo travado
+    ou corrompido. Feche os Excel do PC do robô e veja se ela abre.
   - "Planilha não encontrada" / "chave não encontrada": caminho errado
     em $Planilha ou falta o chave-supabase.txt.
   - 401 / "Invalid API key": chave errada — use a sb_secret_.

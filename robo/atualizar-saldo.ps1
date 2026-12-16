@@ -163,6 +163,7 @@ $livro  = $null
 $pidExcel = 0
 $falhou = $false
 $inicio = Get-Date
+$etapa  = 'início'   # vai na mensagem de erro: diz ONDE parou
 
 try {
   Anotar "Início ($motivo)"
@@ -185,15 +186,19 @@ try {
   }
 
   # ── 1. Excel escondido, só deste robô (não mexe no Excel de quem está usando o PC)
+  $etapa = 'abrir o Excel'
   $excel = New-Object -ComObject Excel.Application
   $excel.Visible = $false
   $excel.DisplayAlerts = $false
   $excel.AskToUpdateLinks = $false
   try { [void][Robo.Janela]::GetWindowThreadProcessId([IntPtr]$excel.Hwnd, [ref]$pidExcel); Set-Content $ArqPid $pidExcel } catch {}
+  $etapa = 'abrir a planilha'
   $livro = $excel.Workbooks.Open($Planilha)
+  if ($livro.ReadOnly) { Anotar "Aviso: a planilha abriu só para leitura (alguém está com ela aberta?). Sigo assim; só não salvo a cópia." }
 
   # ── 2. Acha a aba do saldo. Se o nome configurado não existir, usa a
   #       primeira aba que tenha as quatro colunas obrigatórias na linha 1.
+  $etapa = 'achar a aba do saldo'
   $folha = $null
   foreach ($w in $livro.Worksheets) { if ($w.Name -eq $Aba) { $folha = $w } }
   if (-not $folha) {
@@ -224,10 +229,20 @@ try {
   foreach ($c in $conexoes) {
     try { $c.OLEDBConnection.BackgroundQuery = $false } catch {}
     try { $c.ODBCConnection.BackgroundQuery  = $false } catch {}
+    $etapa = "atualizar a consulta '$($c.Name)'"
     $t0 = Get-Date
-    $c.Refresh()
+    # O ERP às vezes recusa uma vez (rede, sessão, demora): tenta de novo
+    # depois de 30 s antes de dar erro.
+    try { $c.Refresh() }
+    catch {
+      Anotar "Aviso: a consulta '$($c.Name)' falhou ($($_.Exception.Message)); tentando de novo em 30 s."
+      Start-Sleep -Seconds 30
+      $t0 = Get-Date
+      $c.Refresh()
+    }
     Anotar "Consulta '$($c.Name)' atualizada em $([int]((Get-Date) - $t0).TotalSeconds)s"
   }
+  $etapa = 'esperar a consulta terminar'
   $excel.CalculateUntilAsyncQueriesDone()
 
   # ── 4. A consulta atualizou de verdade? Se o ERP estiver fora do ar,
@@ -240,6 +255,7 @@ try {
     if (-not $d) { try { $d = $c.ODBCConnection.RefreshDate } catch {} }
     if ($d) { $datas += [datetime]$d }
   }
+  $etapa = 'conferir a data da consulta'
   if ($datas.Count -gt 0) {
     $maisNova = $datas | Sort-Object | Select-Object -Last 1
     if ($maisNova -lt $inicio.AddMinutes(-1)) {
@@ -248,8 +264,11 @@ try {
   } else {
     Anotar 'Aviso: não deu para ler a data da consulta; seguindo mesmo assim.'
   }
-  $livro.Save()
+  # Salvar a cópia é só conveniência (abrir a planilha já atualizada): se
+  # não der (alguém com ela aberta), segue, os dados já estão na memória.
+  if (-not $livro.ReadOnly) { try { $livro.Save() } catch { Anotar "Aviso: não consegui salvar a planilha ($($_.Exception.Message)); sigo sem salvar." } }
 
+  $etapa = 'ler as linhas da aba'
   $dados = $folha.UsedRange.Value2
   $nLin = $dados.GetUpperBound(0)
   $nCol = $dados.GetUpperBound(1)
@@ -305,6 +324,7 @@ try {
     if ("$($o['B8_PRODUTO'])" -ne '') { $linhas.Add([pscustomobject]$o) }
   }
   if ($linhas.Count -eq 0) { throw "A aba '$($folha.Name)' está vazia depois de atualizar. Nada foi enviado." }
+  $etapa = 'enviar ao Supabase'
 
   # ── 5. Envia. O Supabase troca a foto numa transação só: se der erro,
   #       a foto anterior continua lá.
@@ -323,6 +343,17 @@ catch {
   $msg = $_.Exception.Message
   # Erro do Supabase vem no corpo da resposta; é ele que explica o que houve.
   if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $msg += " · " + $_.ErrorDetails.Message }
+  # Erro genérico do Excel (0x800A03EC): diz onde parou e o que costuma ser.
+  if ($msg -match '800A03EC') {
+    $dica = switch -Wildcard ($etapa) {
+      'atualizar a consulta*' { 'o Excel não conseguiu buscar no ERP (ERP fora do ar, rede ou senha da consulta). Na próxima rodada tenta de novo' }
+      'abrir a planilha'      { 'a planilha está travada ou corrompida; feche o Excel no PC do robô e veja se ela abre' }
+      default                 { 'erro do Excel' }
+    }
+    $msg = "Excel deu erro ao $etapa — $dica (0x800A03EC)"
+  } elseif ($etapa -ne 'início' -and $msg -notmatch '^(Planilha|Arquivo|Nenhuma|A consulta|Coluna|A aba|Supabase)') {
+    $msg = "Erro ao ${etapa}: $msg"
+  }
   Anotar "ERRO: $msg"
   Fim-Robo 'erro' $msg
   $falhou = $true
