@@ -670,7 +670,7 @@ body.com-lado .tela { max-width:none; margin:0 calc(var(--lado) + 28px) 0 0; }
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/comum/comum.js?v=16"></script>
+<script src="/assets/js/comum/comum.js?v=17"></script>
 <script src="/assets/js/comum/usuarios.js?v=1"></script>
 <script src="/assets/js/comum/impressao.js?v=5"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
@@ -1458,16 +1458,32 @@ async function salvarForm() {
       });
       toast(`${_dfPos} atualizada.`);
     } else {
-      await inserirResiliente('historico', {
-        codigo, produto_nome:nome, lote, armazem, quantidade:qtd, filial:codigoFilialDoProduto(codigo),
-        posicao:_dfPos, ocupacao_ativa:true, confirmado:true,
-        origem:_dfOrigem, feito_por:QUEM, created_at:new Date().toISOString(),
-      });
-      await registrarAlteracao({
-        acao:'ocupou', posicao:_dfPos, codigo, produto_nome:nome, lote, armazem,
-        qtd_antes:0, qtd_depois:qtd, tabela_ref:'historico',
-      });
-      toast(`${nome} guardado em ${_dfPos}.`);
+      // O mesmo produto + lote + armazém já está nesta vaga: mesmo palete
+      // (soma) ou outro palete (registro novo)? Antes criava outro sem perguntar.
+      const jaLa = mesmoItemNaVaga(_ocupacao[_dfPos], codigo, lote, armazem);
+      const resp = jaLa ? await perguntarMesmoItem({ posicao:_dfPos, existente:jaLa, qtd, un:unidadeDe(codigo, nome) || '' }) : 'outro';
+      if (!resp) return;
+      if (resp === 'somar') {
+        const depois = (Number(jaLa.quantidade) || 0) + qtd;
+        await atualizarResiliente(jaLa._tab || 'historico', { quantidade:depois, updated_at:new Date().toISOString(), feito_por:QUEM },
+          q => q.eq('id', jaLa.id));
+        await registrarAlteracao({
+          acao:'ajustou', posicao:_dfPos, codigo, produto_nome:nome, lote, armazem,
+          qtd_antes:jaLa.quantidade, qtd_depois:depois, tabela_ref:jaLa._tab || 'historico', ref_id:jaLa.id, obs:'somado ao mesmo palete',
+        });
+        toast(`Somado: ${_dfPos} agora tem ${num(depois)} de ${nome}.`);
+      } else {
+        await inserirResiliente('historico', {
+          codigo, produto_nome:nome, lote, armazem, quantidade:qtd, filial:codigoFilialDoProduto(codigo),
+          posicao:_dfPos, ocupacao_ativa:true, confirmado:true,
+          origem:_dfOrigem, feito_por:QUEM, created_at:new Date().toISOString(),
+        });
+        await registrarAlteracao({
+          acao:'ocupou', posicao:_dfPos, codigo, produto_nome:nome, lote, armazem,
+          qtd_antes:0, qtd_depois:qtd, tabela_ref:'historico', obs:jaLa ? 'outro palete do mesmo lote na vaga' : null,
+        });
+        toast(`${nome} guardado em ${_dfPos}.`);
+      }
     }
     $('dlg-form').hidden = true;
     await carregar(true);

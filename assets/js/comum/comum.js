@@ -1010,3 +1010,55 @@ async function sepNotasDoPedido(itens) {
   } catch (e) { console.warn('separação faturada:', e.message || e); }
   return achou;
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   MESMO ITEM NA VAGA: SOMAR OU OUTRO PALETE?
+   Guardar numa vaga um produto + lote + armazém que já está nela:
+   pergunta se é o mesmo palete (soma a quantidade num registro só)
+   ou outro palete (fica um registro para cada). Antes o mapa criava
+   um segundo registro sem perguntar e o celular/painel somavam sem
+   perguntar. Devolve 'somar', 'outro' ou null (cancelou).
+   ═══════════════════════════════════════════════════════════════ */
+const mesmoItemNaVaga = (itens, codigo, lote, armazem, ignorarId = null) => (itens || []).find(r =>
+  String(r.id) !== String(ignorarId ?? '') && chave(normalizarCodigo(r.codigo)) === chave(normalizarCodigo(codigo)) &&
+  chave(r.lote) === chave(lote) && chave(normalizarArmazem(r.armazem || '')) === chave(normalizarArmazem(armazem || '')));
+
+function perguntarMesmoItem({ posicao, existente, qtd, un = '' }) {
+  return new Promise(ok => {
+    const fmt = n => (Number(n) || 0).toLocaleString('pt-BR', { maximumFractionDigits:3 });
+    const nome = existente.produto_nome || existente.codigo;
+    const soma = (Number(existente.quantidade) || 0) + (Number(qtd) || 0);
+    const bg = document.createElement('div');
+    bg.className = 'mi-bg';
+    bg.innerHTML = `<style>
+      .mi-bg{position:fixed;inset:0;z-index:10050;background:rgba(10,14,22,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px}
+      @media(min-width:600px){.mi-bg{align-items:center}}
+      .mi-cx{width:100%;max-width:420px;background:var(--surface,var(--bg2,#fff));color:var(--text,#141820);border-radius:14px;padding:18px 18px 14px;box-shadow:0 18px 48px rgba(0,0,0,.35);font:inherit}
+      .mi-cx h3{margin:0 0 6px;font-size:1.05rem}
+      .mi-cx p{margin:0 0 12px;font-size:.875rem;line-height:1.45;color:var(--text-2,var(--text2,#4a5260))}
+      .mi-cx b{color:var(--text,inherit)}
+      .mi-bt{display:block;width:100%;text-align:left;margin:0 0 8px;padding:11px 13px;border-radius:10px;border:1px solid var(--line,var(--border2,#d5dae2));background:var(--surface-2,var(--bg3,#f4f6f9));color:inherit;font:inherit;cursor:pointer}
+      .mi-bt:hover{border-color:var(--accent,#2b5be0)}
+      .mi-bt strong{display:block;font-size:.9375rem}
+      .mi-bt span{font-size:.8rem;color:var(--text-2,var(--text2,#5a6270))}
+      .mi-cancel{display:block;margin:4px auto 0;background:none;border:0;color:var(--text-2,var(--text2,#5a6270));font:inherit;cursor:pointer;padding:6px}
+    </style>
+    <div class="mi-cx" role="dialog" aria-modal="true" aria-labelledby="mi-tit">
+      <h3 id="mi-tit">Esse item já está na ${esc(posicao)}</h3>
+      <p><b>${esc(nome)}</b> · lote <b>${esc(existente.lote || '—')}</b> · arm. <b>${esc(existente.armazem || '—')}</b><br>
+        Já tem <b>${fmt(existente.quantidade)} ${esc(un)}</b> registrado aí. Você está guardando <b>${fmt(qtd)} ${esc(un)}</b>.</p>
+      <button type="button" class="mi-bt" data-r="somar"><strong>É o mesmo palete: somar</strong><span>fica um registro só, com ${fmt(soma)} ${esc(un)}</span></button>
+      <button type="button" class="mi-bt" data-r="outro"><strong>É outro palete</strong><span>fica um registro para cada palete (${fmt(existente.quantidade)} + ${fmt(qtd)})</span></button>
+      <button type="button" class="mi-cancel" data-r="">Cancelar</button>
+    </div>`;
+    const fim = r => { document.removeEventListener('keydown', esc_); bg.remove(); ok(r || null); };
+    const esc_ = e => { if (e.key === 'Escape') fim(null); };
+    bg.addEventListener('click', e => {
+      const b = e.target.closest('[data-r]');
+      if (b) fim(b.dataset.r); else if (e.target === bg) fim(null);
+    });
+    document.addEventListener('keydown', esc_);
+    document.body.appendChild(bg);
+    setTimeout(() => bg.querySelector('.mi-bt')?.focus(), 30);
+  });
+}

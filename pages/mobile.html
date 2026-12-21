@@ -1117,15 +1117,15 @@ html[data-tema="claro"] .mapa-cel.pendente { color:#FFF; }
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/comum/comum.js?v=16"></script>
+<script src="/assets/js/comum/comum.js?v=17"></script>
 <script src="/assets/js/comum/usuarios.js?v=1"></script>
 <datalist id="lista-armazens"></datalist>
 <script>document.getElementById('lista-armazens').innerHTML = Object.entries(ARMAZENS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');</script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/operador/fila.js?v=2"></script>
 <script src="/assets/js/comum/leitor.js?v=1"></script>
-<script src="/assets/js/comum/recebimento.js?v=16"></script>
-<script src="/assets/js/operador/recebimento.js?v=14"></script>
+<script src="/assets/js/comum/recebimento.js?v=17"></script>
+<script src="/assets/js/operador/recebimento.js?v=15"></script>
 <script>
 'use strict';
 
@@ -2870,18 +2870,21 @@ async function salvarPosicao() {
     ciclo_id: _cicloAtual,
   };
 
+  // O MESMO produto + lote + armazém já está nesta vaga: pergunta se é o
+  // mesmo palete (soma) ou outro palete (registro separado).
+  let jaLa = mesmoItemNaVaga(_posOcupadas[posicao], codigo, lote, armazem, id);
+  if (jaLa) {
+    const resp = await perguntarMesmoItem({ posicao, existente:jaLa, qtd, un:(typeof unidadeDe === 'function' && unidadeDe(codigo, produto)) || '' });
+    if (!resp) return;
+    if (resp === 'outro') jaLa = null;
+  }
+
   busy('mp-btn-salvar', 'mp-spin', true);
   try {
-    // Se já existe o MESMO produto+lote nesta vaga, soma em vez de
-    // duplicar — mesma regra da transferência e da contagem.
-    const jaLa = (_posOcupadas[posicao] || []).find(r =>
-      String(r.id) !== String(id) &&
-      chave(r.codigo) === chave(codigo) && chave(r.lote) === chave(lote));
-
     if (jaLa) {
       const { error } = await sb.from(jaLa._tab || 'historico').update({
         quantidade: (Number(jaLa.quantidade) || 0) + qtd,
-        armazem, updated_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       }).eq('id', jaLa.id);
       if (error) throw error;
 

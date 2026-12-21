@@ -3283,7 +3283,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/comum/comum.js?v=16"></script>
+<script src="/assets/js/comum/comum.js?v=17"></script>
 <script src="/assets/js/comum/usuarios.js?v=1"></script>
 <script src="/assets/js/painel/saldo-mapeado.js?v=27"></script>
 <script src="/assets/js/painel/saldo-erp.js?v=16"></script>
@@ -3295,7 +3295,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>
 <script src="/assets/js/painel/inicio.js?v=1"></script>
 <script src="/assets/js/painel/prioridade.js?v=1"></script>
-<script src="/assets/js/comum/recebimento.js?v=16"></script>
+<script src="/assets/js/comum/recebimento.js?v=17"></script>
 <script src="/assets/js/painel/recebimento.js?v=19"></script>
 <script src="/assets/js/comum/impressao.js?v=4"></script>
 <script src="/assets/js/comum/identificacao.js?v=4"></script>
@@ -4000,6 +4000,18 @@ async function cicloDoRobo() {
   }
 }
 
+// Maior número de ciclo que já aparece no histórico, nos lançamentos ou
+// nas recontagens (mesmo com a tabela de ciclos apagada).
+async function maiorCicloUsado() {
+  const maior = async tab => {
+    try {
+      const { data } = await sb.from(tab).select('ciclo_id').not('ciclo_id', 'is', null).order('ciclo_id', { ascending:false }).limit(1);
+      return Number(data?.[0]?.ciclo_id) || 0;
+    } catch { return 0; }
+  };
+  return Math.max(...await Promise.all(['historico', 'lancamentos', 'recontagens'].map(maior)));
+}
+
 async function importarSaldo() {
   const sel = armEscSel();
   if (!sel.length) { toast('Marque pelo menos um armazém para contar.', 'warn'); return; }
@@ -4017,6 +4029,15 @@ async function importarSaldo() {
     }, { retornar:true });
     const ciclo = criado?.[0];
     if (!ciclo) throw new Error('não consegui abrir o ciclo');
+    // Os ciclos antigos foram apagados um dia. Se a numeração voltou a
+    // começar do 1, o ciclo novo pegaria um número que o histórico e os
+    // lançamentos já usam e misturaria contagem velha com a nova.
+    const usado = await maiorCicloUsado();
+    if (usado && Number(ciclo.id) <= usado) {
+      await sb.from('ciclos_contagem').delete().eq('id', ciclo.id);
+      throw new Error(`o ciclo novo recebeu o número ${ciclo.id}, que já foi usado por contagens antigas (até o ${usado}). ` +
+        `Rode no SQL Editor do Supabase: select setval(pg_get_serial_sequence('ciclos_contagem','id'), ${usado + 1}); e importe de novo.`);
+    }
 
     // Só as filiais que vieram na planilha. Importando a exportação
     // da Simbiose sozinha, o saldo não validado da Bioma sumia junto.
@@ -6138,18 +6159,20 @@ async function salvarVaga() {
 
   // Como estava antes (para a trilha dizer o que mudou).
   const orig = id ? Object.values(_ocupacao).flat().find(r => String(r.id) === String(id) && (r._tab || 'historico') === tab) || null : null;
+  // O MESMO produto + lote + armazém já está nesta vaga: mesmo palete
+  // (soma) ou outro palete (registro separado)? Pergunta.
+  let jaLa = mesmoItemNaVaga(itensDaVaga(pos), cod, lote, arm, id);
+  if (jaLa) {
+    const resp = await perguntarMesmoItem({ posicao:pos, existente:jaLa, qtd, un:(typeof unidadeDe === 'function' && unidadeDe(cod, nome)) || '' });
+    if (!resp) return;
+    if (resp === 'outro') jaLa = null;
+  }
   busy('mv-btn', 'mv-spin', true);
   try {
-    // Se já existe o MESMO produto+lote nesta vaga, soma em vez de
-    // duplicar — é a regra que a transferência e a contagem já usam.
-    const jaLa = itensDaVaga(pos).find(r =>
-      String(r.id) !== String(id) &&
-      chave(r.codigo) === chave(cod) && chave(r.lote) === chave(lote));
-
     if (jaLa) {
       const { error } = await sb.from(jaLa._tab || 'historico').update({
         quantidade: (Number(jaLa.quantidade) || 0) + qtd,
-        armazem: arm, updated_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       }).eq('id', jaLa.id);
       if (error) throw error;
 

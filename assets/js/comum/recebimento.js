@@ -218,7 +218,8 @@ async function rcOcupacao() {
     buscarTudo(() => sb.from('historico').select(campos).eq('ocupacao_ativa', true).not('posicao', 'is', null)),
     buscarTudo(() => sb.from('lancamentos').select(campos).eq('status', 'pendente').eq('ocupacao_ativa', true).not('posicao', 'is', null)),
   ]);
-  return [...h, ...l];
+  // _tab: de que tabela veio (somar no mesmo palete atualiza a tabela certa).
+  return [...h.map(r => ({ ...r, _tab:'historico' })), ...l.map(r => ({ ...r, _tab:'lancamentos' }))];
 }
 /* Sugestões para guardar um lote:
      mesmo   vagas onde esse lote já está (o que tem e quanto)

@@ -234,7 +234,14 @@ async function roSalvarGuarda() {
   if (!qtd || Number.isNaN(qtd) || qtd <= 0) { toast('Quantidade inválida.', 'err'); return; }
   if (qtd > i.falta + 0.001 && !confirm(`${roQ(qtd)} é mais do que falta guardar (${roQ(i.falta)}). Guardar assim mesmo?`)) return;
   const ali = (_ro.ocup || []).filter(o => o.posicao === pos);
-  if (ali.length && !confirm(`A vaga ${pos} já tem ${ali.map(o => `${o.produto_nome || o.codigo} (lote ${o.lote || '—'})`).join(', ')}.\n\nGuardar junto?`)) return;
+  // Mesmo produto + lote + armazém já na vaga: mesmo palete (soma) ou outro?
+  const jaLa = mesmoItemNaVaga(ali, i.codigo, i.lote, i.armazem);
+  let somar = false;
+  if (jaLa) {
+    const resp = await perguntarMesmoItem({ posicao:pos, existente:{ ...jaLa, produto_nome:jaLa.produto_nome || nome }, qtd, un:i.un || '' });
+    if (!resp) return;
+    somar = resp === 'somar';
+  } else if (ali.length && !confirm(`A vaga ${pos} já tem ${ali.map(o => `${o.produto_nome || o.codigo} (lote ${o.lote || '—'})`).join(', ')}.\n\nGuardar junto?`)) return;
   $('ro-g-ok').disabled = true;
   const quem = roQuem(), agora = new Date().toISOString();
   const rec = _ro.recs.find(r => r.id === recId);
@@ -242,12 +249,20 @@ async function roSalvarGuarda() {
     if (typeof QUEM !== 'undefined' && !QUEM) QUEM = quem;
     const filial = (typeof codigoFilialDoProduto === 'function' && codigoFilialDoProduto(i.codigo)) || rec?.filial || null;
     // O palete entra no mapa como o mapa já grava (historico, ocupação ativa) e fica na trilha.
-    await inserirResiliente('historico', {
-      codigo:i.codigo, produto_nome:nome, lote:i.lote || '', armazem:i.armazem, quantidade:qtd, filial,
-      posicao:pos, ocupacao_ativa:true, confirmado:true, origem:'recebimento', tipo:'ocupacao', usuario:quem, feito_por:quem, created_at:agora,
-    });
-    await registrarAlteracao({ acao:'ocupou', posicao:pos, codigo:i.codigo, produto_nome:nome, lote:i.lote, armazem:i.armazem,
-      qtd_antes:0, qtd_depois:qtd, tabela_ref:'historico', obs:`recebimento NF ${rec?.nf || ''}`.trim() });
+    if (somar) {
+      const depois = (Number(jaLa.quantidade) || 0) + qtd;
+      const { error:eS } = await sb.from(jaLa._tab || 'historico').update({ quantidade:depois, updated_at:agora }).eq('id', jaLa.id);
+      if (eS) throw eS;
+      await registrarAlteracao({ acao:'ajustou', posicao:pos, codigo:i.codigo, produto_nome:nome, lote:i.lote, armazem:i.armazem,
+        qtd_antes:jaLa.quantidade, qtd_depois:depois, tabela_ref:jaLa._tab || 'historico', ref_id:jaLa.id, obs:`recebimento NF ${rec?.nf || ''} · somado ao mesmo palete`.trim() });
+    } else {
+      await inserirResiliente('historico', {
+        codigo:i.codigo, produto_nome:nome, lote:i.lote || '', armazem:i.armazem, quantidade:qtd, filial,
+        posicao:pos, ocupacao_ativa:true, confirmado:true, origem:'recebimento', tipo:'ocupacao', usuario:quem, feito_por:quem, created_at:agora,
+      });
+      await registrarAlteracao({ acao:'ocupou', posicao:pos, codigo:i.codigo, produto_nome:nome, lote:i.lote, armazem:i.armazem,
+        qtd_antes:0, qtd_depois:qtd, tabela_ref:'historico', obs:`recebimento NF ${rec?.nf || ''}`.trim() });
+    }
     const { error } = await sb.from('recebimento_guarda').insert({ rec_id:recId, codigo:i.codigo, produto_nome:nome, lote:i.lote || null,
       armazem:i.armazem, quantidade:qtd, posicao:pos, feito_por:quem, created_at:agora });
     if (error) throw error;
