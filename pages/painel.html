@@ -4310,8 +4310,12 @@ async function candidatosASair() {
       .or(`ciclo_id.is.null,ciclo_id.neq.${_ciclo.id}`)),
     escopoDaContagem(_ciclo.id),
   ]);
+  // Palete que entrou no mapa DEPOIS que a contagem começou (recebimento
+  // guardado, transferência, produção) é mais novo que a contagem: não é
+  // "mapa antigo" e não pode ser oferecido para sair.
+  const ms = v => v ? new Date(v).getTime() : 0, tCorte = ms(corte);
   const sair = data.filter(r =>
-    (!r.revisado_em || r.revisado_em < corte) && contagemCobriu(r, escopo));
+    (!r.revisado_em || ms(r.revisado_em) < tCorte) && (!r.created_at || ms(r.created_at) < tCorte) && contagemCobriu(r, escopo));
   return { sair, escopo };
 }
 
@@ -5452,8 +5456,8 @@ function renderAlteracoes(dados) {
     return ts.some(x => txt.includes(x));
   });
 
-  const hoje = new Date().toISOString().slice(0, 10);
-  const deHoje = dados.filter(a => String(a.created_at).slice(0, 10) === hoje);
+  const meiaNoite = new Date(); meiaNoite.setHours(0, 0, 0, 0);   // hoje daqui, não em UTC
+  const deHoje = dados.filter(a => new Date(a.created_at) >= meiaNoite);
   const pessoas = new Set(dados.map(a => a.quem));
 
   $('alt-kpis').innerHTML = [
@@ -5661,6 +5665,15 @@ function montarDrivein(pav, di, alvo) {
 }
 
 /* Escopo é só visibilidade. Nada é remontado, nada sai da busca. */
+// "Cor:" do mapa (estado, produto, armazém, tempo parado). O select chamava
+// esta função, que não existia: trocar a cor não fazia nada.
+function setModoCor(v) {
+  _mcor = ['estado', 'produto', 'armazem', 'idade'].includes(v) ? v : 'estado';
+  try { localStorage.setItem('mapa-cor', _mcor); } catch (e) { /* modo privado */ }
+  if ($('m-cor').value !== _mcor) $('m-cor').value = _mcor;
+  renderMapa();
+}
+
 function setEscopoMapa(v) {
   _mescopo = v || 'tudo';
   try { localStorage.setItem('mapa-escopo', _mescopo); } catch (e) { /* modo privado */ }

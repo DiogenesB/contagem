@@ -1609,14 +1609,17 @@ function reabrirContagem() {
    ═══════════════════════════════════════════════════════════════ */
 async function carregarHome() {
   try {
-    const hoje = new Date().toISOString().split('T')[0];
-    const mes  = hoje.slice(0, 7) + '-01';
+    // Meia-noite DAQUI (não a de Londres): depois das 21 h o "hoje" em
+    // UTC já era o dia seguinte e a tela mostrava 0.
+    const agora = new Date();
+    const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate()).toISOString();
+    const mes  = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString();
 
     const [a, b, c] = await Promise.all([
       sb.from('lancamentos').select('id', { count:'exact', head:true })
-        .eq('usuario', OPERADOR).gte('created_at', hoje + 'T00:00:00'),
+        .eq('usuario', OPERADOR).gte('created_at', hoje),
       sb.from('lancamentos').select('id', { count:'exact', head:true })
-        .eq('usuario', OPERADOR).gte('created_at', mes + 'T00:00:00'),
+        .eq('usuario', OPERADOR).gte('created_at', mes),
       sb.from('transferencias').select('id', { count:'exact', head:true }).eq('status', 'pendente'),
     ]);
 
@@ -1667,12 +1670,13 @@ async function lancar() {
 
   // Código da filial errada: o lote não existe com este código, mas
   // existe com o mesmo produto de outra filial (gêmeo).
-  if (!_novoLoteConfirmado && await trocarPeloGemeo(codigo, lote, 'av-codigo')) return lancar();
+  if (!_novoLoteConfirmado && !_recont && await trocarPeloGemeo(codigo, lote, 'av-codigo')) return lancar();
 
   // O lote existe no saldo? Só a EXISTÊNCIA é checada — nada de
   // quantidade, senão a contagem deixa de ser cega.
   const k = `${chave(codigo)}|${chave(lote)}|${chave(armazem)}`;
-  if (_chavesSaldo.size && !_chavesSaldo.has(k) && !_novoLoteConfirmado) {
+  // Na recontagem o lote foi pedido pelo gestor: não pergunta de novo.
+  if (_chavesSaldo.size && !_chavesSaldo.has(k) && !_novoLoteConfirmado && !_recont) {
     _lanceParaConfirmar = { codigo, produto, lote, armazem, posicao, qtd };
     $('nl-desc').innerHTML =
       `<b>${esc(produto || codigo)}</b><br>lote ${esc(lote)} · armazém ${esc(armazem)}`;

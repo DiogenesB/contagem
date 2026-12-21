@@ -3,10 +3,10 @@
         cache-first no resto, API nunca passa pelo cache,
         e Background Sync para esvaziar a fila de lançamentos
         mesmo com o app fechado. */
-const CACHE = 'simbiose-v102';
+const CACHE = 'simbiose-v103';
 const CACHE_CDN = 'simbiose-cdn-v1';
 const CDNS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'unpkg.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
-const ESSENCIAIS = ['./mobile.html', './mapa.html', '/assets/js/comum/comum.js', '/assets/js/comum/usuarios.js', '/assets/js/operador/fila.js', '/assets/js/comum/impressao.js', '/assets/js/comum/leitor.js', '/assets/manifests/operador.json', '/assets/manifests/mapa.json'];
+const ESSENCIAIS = ['./mobile.html', './mapa.html', '/assets/js/comum/comum.js', '/assets/js/comum/usuarios.js', '/assets/js/operador/fila.js', '/assets/js/comum/impressao.js', '/assets/js/comum/leitor.js', '/assets/js/comum/pwa.js', '/assets/js/comum/recebimento.js', '/assets/js/operador/recebimento.js', '/assets/manifests/operador.json', '/assets/manifests/mapa.json'];
 
 const SUPABASE_URL = 'https://yuaboypybjqxxgntfyrq.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_IbvCmbnbazxMGcQTF9-mRg_Tt2RkAng';
