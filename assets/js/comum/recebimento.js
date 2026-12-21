@@ -21,6 +21,10 @@ const RC_ARMAZENS = ['42', '48', '49', '85', '91', '94', '98', 'D2', 'D4', 'D5',
 // No painel vale o ARM_MAPEADOS do saldo-mapeado.js; esta é a mesma lista para o celular.
 const RC_ARM_DRIVE = ['96', '42', '48', '49', '85', '91', '94', '98', 'D2', 'D4', 'D5', 'D6', 'D7', 'D8'];
 const RC_PAVILHAO = 'PAVILHÃO';
+// Entrou e já saiu (foi direto para a expedição): fecha o item sem vaga,
+// como o pavilhão. Não mexe no mapa.
+const RC_EXPEDICAO = 'EXPEDIÇÃO';
+const rcSemVaga = p => p === RC_PAVILHAO || p === RC_EXPEDICAO;
 const rcNoDrive = a => (typeof ARM_MAPEADOS !== 'undefined' ? ARM_MAPEADOS : RC_ARM_DRIVE).includes(normalizarArmazem(a));
 // Armazém só fiscal (triangulação, compra e venda à ordem): a mercadoria não
 // chega fisicamente, então nota de entrada aqui não pede registro de chegada.

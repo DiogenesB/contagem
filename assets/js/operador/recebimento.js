@@ -85,6 +85,8 @@ function roCardNota(x) {
     <div class="ro-meta">${roFil(r.filial)} <span class="li-ts">chegou ${rcHora(r.chegou_em)}${r.chegou_por ? ' · ' + esc(r.chegou_por) : ''}</span></div>
     ${x.st === 'guardar' ? `<button class="btn btn-primary" onclick="roAba('guardar')">Guardar</button>` : ''}</article>`;
 }
+const roPills = i => i.guardas.filter(g => g.posicao !== RC_PAVILHAO).map(g =>
+  ` · <span class="pill pill-pos">${g.posicao === RC_EXPEDICAO ? 'expedição ' + roQ(g.quantidade) : esc(g.posicao)}</span>`).join('');
 function roCardGuardar(x) {
   return `<article class="ro-item st-info">
     <div class="li-top"><div class="li-body"><div class="li-nome">NF ${esc(x.r.nf)} · ${esc(x.r.emitente || '')} ${rcTipoTag(x.r)}</div>
@@ -92,9 +94,11 @@ function roCardGuardar(x) {
     ${x.itens.map(i => `<div class="ro-gi ${i.falta > 0.001 ? '' : 'feito'}">
       <div class="li-body"><div class="ro-gi-n">${esc(i.descricao || i.codigo)}</div>
         <div class="li-meta">${esc(i.codigo)} · lote <b>${esc(i.lote || '—')}</b> · arm. <b>${esc(i.armazem || '—')}</b>${i.validade ? ' · val. ' + rcDia(i.validade) : ''}</div>
-        <div class="li-meta">${i.falta > 0.001 ? `falta ${i.drive ? 'guardar' : 'levar ao pavilhão'} <b>${roQ(i.falta)} ${esc(i.un || '')}</b>` : i.drive ? 'guardado' : 'no pavilhão'}${i.guardas.filter(g => g.posicao !== RC_PAVILHAO).length ? ' · ' + i.guardas.filter(g => g.posicao !== RC_PAVILHAO).map(g => `<span class="pill pill-pos">${esc(g.posicao)}</span>`).join(' ') : ''}</div></div>
-      ${i.falta > 0.001 ? (i.drive ? `<button class="btn btn-primary btn-sm" onclick="roGuardar(${x.r.id},'${esc(i.k)}')">Guardar</button>`
-        : `<button class="btn btn-primary btn-sm" onclick="roPavilhao(${x.r.id},'${esc(i.k)}')">Levar ao pavilhão</button>`) : ''}</div>`).join('')}
+        <div class="li-meta">${i.falta > 0.001 ? `falta ${i.drive ? 'guardar' : 'levar ao pavilhão'} <b>${roQ(i.falta)} ${esc(i.un || '')}</b>`
+          : i.guardas.every(g => g.posicao === RC_EXPEDICAO) ? 'saiu para a expedição' : i.drive ? 'guardado' : 'no pavilhão'}${roPills(i)}</div></div>
+      ${i.falta > 0.001 ? `<div class="ro-gi-bts">${i.drive ? `<button class="btn btn-primary btn-sm" onclick="roGuardar(${x.r.id},'${esc(i.k)}')">Guardar</button>`
+        : `<button class="btn btn-primary btn-sm" onclick="roPavilhao(${x.r.id},'${esc(i.k)}')">Levar ao pavilhão</button>`}
+        <button class="btn btn-ghost btn-sm" onclick="roPavilhao(${x.r.id},'${esc(i.k)}',true)">Já saiu</button></div>` : ''}</div>`).join('')}
   </article>`;
 }
 
@@ -259,21 +263,23 @@ async function roSalvarGuarda() {
 /* ═══════════ 3. ARMAZÉM FORA DO DRIVE (DE…) ═══════════
    Vai para o pavilhão sem vaga: só confirma a quantidade levada. Não mexe
    no mapa; fica no recebimento como guarda na posição RC_PAVILHAO. */
-function roPavilhao(recId, k) {
+// saiu = true: entrou e já foi direto para a expedição (não guarda).
+function roPavilhao(recId, k, saiu = false) {
   const x = roLinhas().find(l => l.r.id === recId);
   const i = x?.itens.find(it => it.k === k);
   if (!i) return;
   const nome = (typeof produtoPorCodigo === 'function' && produtoPorCodigo(i.codigo)?.nome) || i.descricao || i.codigo;
-  _ro.guardando = { recId, i, nome };
+  _ro.guardando = { recId, i, nome, saiu };
   roModal(`
-    <div class="modal-title">Levar ao pavilhão</div>
+    <div class="modal-title">${saiu ? 'Já saiu para a expedição' : 'Levar ao pavilhão'}</div>
     <div class="modal-sub">${esc(nome)} · lote <b>${esc(i.lote || '—')}</b> · armazém <b>${esc(i.armazem)}</b></div>
-    <div class="li-meta" style="margin:8px 0 12px">O armazém ${esc(i.armazem)} não é mapeado no drive: não precisa de vaga. Confirme só quanto levou para o pavilhão.</div>
+    <div class="li-meta" style="margin:8px 0 12px">${saiu ? 'Entrou e já foi carregado, não vai para o drive. Confirme quanto saiu direto.'
+      : `O armazém ${esc(i.armazem)} não é mapeado no drive: não precisa de vaga. Confirme só quanto levou para o pavilhão.`}</div>
     <div class="field"><label for="ro-p-qtd">Quantidade *</label><input type="text" id="ro-p-qtd" inputmode="decimal" value="${String(Math.round(i.falta * 1000) / 1000).replace('.', ',')}"></div>
-    <div class="modal-foot"><button class="btn btn-ghost narrow" onclick="roFecharModal()">Cancelar</button><button class="btn btn-primary" id="ro-p-ok" onclick="roSalvarPavilhao()">Levei ao pavilhão</button></div>`);
+    <div class="modal-foot"><button class="btn btn-ghost narrow" onclick="roFecharModal()">Cancelar</button><button class="btn btn-primary" id="ro-p-ok" onclick="roSalvarPavilhao()">${saiu ? 'Já saiu' : 'Levei ao pavilhão'}</button></div>`);
 }
 async function roSalvarPavilhao() {
-  const { recId, i, nome } = _ro.guardando || {};
+  const { recId, i, nome, saiu } = _ro.guardando || {};
   if (!i) return;
   const qtd = roNum($('ro-p-qtd').value);
   if (!qtd || Number.isNaN(qtd) || qtd <= 0) { toast('Quantidade inválida.', 'err'); return; }
@@ -281,9 +287,9 @@ async function roSalvarPavilhao() {
   $('ro-p-ok').disabled = true;
   try {
     const { error } = await sb.from('recebimento_guarda').insert({ rec_id:recId, codigo:i.codigo, produto_nome:nome, lote:i.lote || null,
-      armazem:i.armazem, quantidade:qtd, posicao:RC_PAVILHAO, feito_por:roQuem(), created_at:new Date().toISOString() });
+      armazem:i.armazem, quantidade:qtd, posicao:saiu ? RC_EXPEDICAO : RC_PAVILHAO, feito_por:roQuem(), created_at:new Date().toISOString() });
     if (error) throw error;
-    toast(`${nome}: levado ao pavilhão.`, 'ok');
+    toast(saiu ? `${nome}: marcado como já saiu para a expedição.` : `${nome}: levado ao pavilhão.`, 'ok');
     roFecharModal();
     carregarRecebimentoOp();
   } catch (e) {
