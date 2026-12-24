@@ -1066,6 +1066,21 @@ table.sa-sub-t td { padding:6px 10px; background:transparent; white-space:nowrap
 .an-spark { display:block; width:calc(100% + 36px); height:30px; margin:8px -18px -14px; pointer-events:none; }
 .an-spark .a { fill:var(--accent); opacity:.10; } .an-spark .l { fill:none; stroke:var(--accent); stroke-width:1.5; opacity:.7; vector-effect:non-scaling-stroke; }
 .an-hero-un { gap:6px; }
+/* Para onde foi (destinos da expedição) */
+.an-destinos { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:10px; padding:4px 16px 16px; }
+.an-destino { display:flex; flex-direction:column; gap:3px; text-align:left; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:inherit; font:inherit; cursor:pointer; transition:border-color .12s, box-shadow .12s; }
+.an-destino:hover { border-color:var(--accent); }
+.an-destino.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-sf, rgba(43,91,224,.15)); }
+.an-destino.vazio { opacity:.6; }
+.an-destino-t { font-size:.8125rem; font-weight:600; color:var(--text); }
+.an-destino-n { font-size:.6875rem; color:var(--text-3); }
+.an-destino b { font-size:1.375rem; font-weight:650; letter-spacing:-.01em; margin-top:4px; font-variant-numeric:tabular-nums; color:var(--text); }
+.an-destino-bar { height:5px; border-radius:99px; background:var(--surface-3); overflow:hidden; margin:2px 0 3px; }
+.an-destino-bar i { display:block; height:100%; background:var(--accent); border-radius:99px; }
+.an-destino-p { font-size:.6875rem; color:var(--text-2); line-height:1.4; }
+.an-dest-aviso { margin-bottom:14px; }
+@media (max-width:1200px) { .an-destinos { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+@media (max-width:760px) { .an-destinos { grid-template-columns:1fr 1fr; } }
 .an-un { display:grid; grid-template-columns:30px 1fr auto; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums; }
 .an-un span { font-size:.6875rem; font-weight:600; color:var(--text-3); }
 .an-un b { font-size:1.125rem; font-weight:650; color:var(--text); }
@@ -3289,7 +3304,7 @@ tr.mv-tl-lib td { background:var(--pos-sf); }
 <script src="/assets/js/painel/saldo-erp.js?v=16"></script>
 <script src="/assets/js/painel/inteligencia.js?v=13"></script>
 <script src="/assets/js/painel/conciliacao.js?v=2"></script>
-<script src="/assets/js/painel/analista.js?v=16"></script>
+<script src="/assets/js/painel/analista.js?v=17"></script>
 <script src="/assets/js/painel/boletim.js?v=4"></script>
 <script src="/assets/js/painel/movimentos.js?v=6"></script>
 <script src="/assets/js/painel/painel-app.js?v=1" defer></script>

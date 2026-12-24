@@ -10,7 +10,7 @@
    Litro, quilo e dose nunca se somam: cada unidade tem a sua coluna.
    ═══════════════════════════════════════════════════════════════ */
 
-const _an = { rows:null, erro:null, sync:null, periodo:'30', aba:'resumo', un:'L', met:'nfs', tipo:'', busca:'', tipoMov:'', carregado:0, tesSel:null, tesMet:'valor' };
+const _an = { rows:null, erro:null, sync:null, periodo:'30', aba:'resumo', un:'L', met:'nfs', tipo:'', busca:'', tipoMov:'', carregado:0, tesSel:null, tesMet:'valor', dest:'' };
 const AN_PERIODOS = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7', '7 dias'], ['30', '30 dias'], ['mes', 'Este mês'], ['mesant', 'Mês passado'], ['90', '90 dias']];
 const AN_ABAS = [['resumo', 'Expedição'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['internos', 'Entradas e saídas internas'], ['lista', 'Movimentos'], ['clientes', 'Clientes'], ['recebimento', 'Recebimento'], ['cobertura', 'Cobertura']];
 const AN_UNS = ['L', 'KG', 'DS'];
@@ -288,6 +288,7 @@ function renderAnalista() {
   const ls = anLinhas();
   _an.export = () => ls.map(r => ({ Emissão:String(r.emissao).slice(0, 10), Filial:r.filial, Tipo:r.tipo_mov, 'Tipo prod.':r.tipo_prod, Código:r.codigo,
     Produto:r.descricao, Quantidade:Number(r.quantidade) || 0, UM:r.un, Lote:r.lote, Armazém:r.arm, Paletes:Number(r.paletes) || 0, Valor:Number(r.valor) || 0,
+    Destino:r.tipo_mov === 'Saída' ? AN_DEST_ROT[anDestino(r)] : '',
     NF:r.nf, Série:r.serie, Pedido:r.pedido, Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:r.usuario }));
   corpo.innerHTML = (({ resumo:anResumo, saidas:anSaidas, clientes:anClientes, entradas:anEntradas, internos:anInternos, lista:anLista, cobertura:anCobertura, recebimento:anRecebimento })[_an.aba] || anResumo)(ls);
 }
@@ -310,7 +311,29 @@ function anCat(r) {
   if (/REMESSA|TESTE|AMOSTRA|RETORNO/i.test(t)) return 'Remessa / teste';
   return 'Outros';
 }
-const anFaturado = r => ['Venda', 'Exportação'].includes(anCat(r));
+// Para onde foi a saída, pelo ARMAZÉM da nota (regra da expedição):
+//   D2 → faturamento a cliente · D8 → demonstração de mercado (cliente)
+//   42 → abastecimento das filiais (transferência e venda para o grupo)
+// Exceções pela TES: exportação vai à parte (Corteva sai do 42) e
+// devolução, correção de estoque e nota simbólica não são destino, vão a "Outros".
+const AN_DESTINOS = [
+  ['cliente', 'Faturamento a cliente', 'D2 · venda para o cliente'],
+  ['demo', 'Demonstração de mercado', 'D8 · demonstração para o cliente'],
+  ['filiais', 'Abastecimento de filiais', '42 · transferências e vendas para o grupo'],
+  ['export', 'Exportação', 'venda para fora do país'],
+  ['outros', 'Outros', '96 venda à ordem, descarte, devoluções…'],
+];
+const AN_DEST_ROT = Object.fromEntries(AN_DESTINOS.map(([k, r]) => [k, r]));
+function anDestino(r) {
+  const t = String(r.tes_desc || ''), a = r.arm || normalizarArmazem(r.armazem || '');
+  if (/DEVOLU|^DEV\b|CORREC|SIMBOLIC|COMPLEM/i.test(t)) return 'outros';
+  if (/EXPORTA/i.test(t)) return /REMESSA/i.test(t) ? 'outros' : 'export';
+  return a === 'D2' ? 'cliente' : a === 'D8' ? 'demo' : a === '42' ? 'filiais' : 'outros';
+}
+// "Faturado a cliente": D2 + exportação (o que foi vendido para cliente de verdade).
+const anFaturado = r => ['cliente', 'export'].includes(anDestino(r));
+// Filtro de destino da Expedição (clicar num card de "Para onde foi").
+const anDoDestino = r => !_an.dest || anDestino(r) === _an.dest;
 // Palete equivalente: pela quantidade por palete do cadastro. A coluna
 // "Pallets" do ERP arredonda cada linha para cima (uma caixa = 1 palete).
 function anPl(r) {
@@ -368,7 +391,9 @@ function anRitmoMes(met) {
   const h = new Date(); h.setHours(0, 0, 0, 0);
   const iniA = new Date(h.getFullYear(), h.getMonth(), 1), iniP = new Date(h.getFullYear(), h.getMonth() - 1, 1);
   const fimP = new Date(h.getFullYear(), h.getMonth(), 0);
-  const base = (_an.rows || []).filter(r => r.tipo_mov === 'Saída' && (typeof daFilial !== 'function' || daFilial(r.filial)) && (!_an.tipo || r.tipo_prod === _an.tipo));
+  // Mesmo recorte da Expedição: destino escolhido; no valor sem destino, o faturado a cliente.
+  const base = (_an.rows || []).filter(r => r.tipo_mov === 'Saída' && (typeof daFilial !== 'function' || daFilial(r.filial)) && (!_an.tipo || r.tipo_prod === _an.tipo)
+    && anDoDestino(r) && (met !== 'valor' || _an.dest || anFaturado(r)));
   const acum = (de, ate) => { let s = 0; return anSerie(base, met, de, ate).map(p => (s += p.v)); };
   const a = acum(iniA, h), p = acum(iniP, fimP);
   if (!p.length || (_an.ini && _an.ini > iniP)) return '';
@@ -417,10 +442,12 @@ function anSpark(pts) {
 
 function anResumo(ls) {
   const { de, ate } = anJanela(_an.periodo);
-  const sai = ls.filter(r => r.tipo_mov === 'Saída');
-  const ant = anLinhas(true).filter(r => r.tipo_mov === 'Saída');
+  const saiTodas = ls.filter(r => r.tipo_mov === 'Saída');
+  const antTodas = anLinhas(true).filter(r => r.tipo_mov === 'Saída');
+  const sai = saiTodas.filter(anDoDestino), ant = antTodas.filter(anDoDestino);
   const o = anSoma(sai), oa = anSoma(ant);
-  const fat = sai.filter(anFaturado), fatA = ant.filter(anFaturado);
+  // Com um destino escolhido, o valor é o desse destino; sem, o faturado a cliente.
+  const fat = _an.dest ? sai : sai.filter(anFaturado), fatA = _an.dest ? ant : ant.filter(anFaturado);
   const valFat = fat.reduce((s, r) => s + (Number(r.valor) || 0), 0), valFatA = fatA.reduce((s, r) => s + (Number(r.valor) || 0), 0);
   const nfsFat = new Set(fat.map(anNF)).size;
   const pl = sai.reduce((s, r) => s + anPl(r), 0), plA = ant.reduce((s, r) => s + anPl(r), 0);
@@ -436,14 +463,17 @@ function anResumo(ls) {
   const heros = `<div class="an-heros">
     ${hero('Notas expedidas', num(o.nfs.size), `${num1(o.nfs.size / diasCom)} por dia com expedição`, anVar(o.nfs.size, oa.nfs.size), anSpark(sNf))}
     ${hero('Paletes', num1(pl), `${num1(pl / diasCom)} por dia · equivalente cheio`, anVar(pl, plA), anSpark(sPl))}
-    ${hero('Faturamento', `<span title="${anR(valFat)}">${anRc(valFat)}</span>`, nfsFat ? `ticket médio ${anR(valFat / nfsFat)} por nota` : 'vendas e exportação', anVar(valFat, valFatA), anSpark(sVal))}
+    ${hero(_an.dest ? `Valor · ${AN_DEST_ROT[_an.dest]}` : 'Faturado a cliente', `<span title="${anR(valFat)}">${anRc(valFat)}</span>`,
+      _an.dest ? (nfsFat ? `ticket médio ${anR(valFat / nfsFat)} por nota` : '—')
+        : `D2 ${anRc(fat.filter(r => anDestino(r) === 'cliente').reduce((s, r) => s + (Number(r.valor) || 0), 0))} · exportação ${anRc(fat.filter(r => anDestino(r) === 'export').reduce((s, r) => s + (Number(r.valor) || 0), 0))}`,
+      anVar(valFat, valFatA), anSpark(sVal))}
     ${hero('Pedidos', num(o.peds.size), `${num(o.clis.size)} cliente(s) · ${num(new Set(sai.map(r => r.cli_uf).filter(Boolean)).size)} estado(s)`, anVar(o.peds.size, oa.peds.size))}
     <div class="an-hero an-hero-un"><div class="an-hero-t">Volume expedido</div>
       ${AN_UNS.map(u => `<div class="an-un"><span>${u}</span><b>${anQ(o.q[u] || 0)}</b>${anVarCurto(o.q[u] || 0, oa.q[u] || 0)}</div>`).join('')}</div>
   </div>`;
 
   const grafDia = `<div class="panel"><div class="panel-head"><div><div class="section-title">Expedição por dia</div>
-      <div class="section-note">${met === 'valor' ? 'faturamento (vendas e exportação)' : met === 'nfs' ? 'notas de saída emitidas' : met === 'pl' ? 'paletes equivalentes' : `volume em ${met}`} · fim de semana mais claro</div></div>
+      <div class="section-note">${met === 'valor' ? (_an.dest ? `valor · ${AN_DEST_ROT[_an.dest].toLowerCase()}` : 'faturado a cliente (D2 e exportação)') : met === 'nfs' ? 'notas de saída emitidas' : met === 'pl' ? 'paletes equivalentes' : `volume em ${met}`} · fim de semana mais claro</div></div>
       <div class="seg">${AN_METRICAS.map(([v, t]) => `<button class="${met === v ? 'active' : ''}" onclick="anSet('met','${v}')">${t}</button>`).join('')}</div></div>
     <div class="panel-body">${anBarrasMedia(serie, 'Expedição por dia', fmt)}</div></div>`;
 
@@ -456,12 +486,29 @@ function anResumo(ls) {
   const ufs = anAgrupar(sai, r => r.cli_uf || '—', anPl, x => ({ rot:x.k, sub:`${num(x.nfs.size)} nota(s)` })).slice(0, 10);
   const prods = anAgrupar(sai, r => `${r.filial}|${r.codigo}`, anPl, x => ({ rot:x.r.descricao || x.r.codigo, sub:`${filialCurta(x.r.filial)} · ${num(x.nfs.size)} nota(s)` })).slice(0, 10);
   const clis = anAgrupar(fat, r => r.cli_nome || '', r => Number(r.valor) || 0, x => ({ rot:x.k, sub:`${x.r.cli_uf || '—'} · ${num(x.nfs.size)} nota(s)` })).slice(0, 10);
+  // Para onde foi: valor de cada destino (sempre o período inteiro, sem o filtro).
+  const totVal = saiTodas.reduce((s, r) => s + (Number(r.valor) || 0), 0) || 1;
+  const destinos = AN_DESTINOS.map(([k, rot, nota]) => {
+    const a = saiTodas.filter(r => anDestino(r) === k), b = antTodas.filter(r => anDestino(r) === k);
+    const v = a.reduce((s, r) => s + (Number(r.valor) || 0), 0), vb = b.reduce((s, r) => s + (Number(r.valor) || 0), 0);
+    return { k, rot, nota, v, vb, nfs:new Set(a.map(anNF)).size, pl:a.reduce((s, r) => s + anPl(r), 0), clis:new Set(a.map(anCli).filter(Boolean)).size };
+  });
+  const paraOnde = `<div class="panel"><div class="panel-head"><div><div class="section-title">Para onde foi</div>
+      <div class="section-note">valor das notas de saída pelo armazém · clique num destino para ver a Expedição só dele</div></div>
+      ${_an.dest ? `<button class="btn btn-sm" onclick="anSet('dest','')">Ver todos os destinos</button>` : ''}</div>
+    <div class="an-destinos">${destinos.map(x => `<button type="button" class="an-destino${_an.dest === x.k ? ' on' : ''}${!x.nfs ? ' vazio' : ''}" onclick="anSet('dest', _an.dest === '${x.k}' ? '' : '${x.k}')" aria-pressed="${_an.dest === x.k}">
+        <span class="an-destino-t">${esc(x.rot)}</span><span class="an-destino-n">${esc(x.nota)}</span>
+        <b title="${anR(x.v)}">${anRc(x.v)}</b>
+        <span class="an-destino-bar"><i style="width:${Math.max(0, Math.min(100, x.v / totVal * 100))}%"></i></span>
+        <span class="an-destino-p">${num1(x.v / totVal * 100)}% do valor · ${num(x.nfs)} nota(s) · ${num1(x.pl)} pl${x.k === 'cliente' || x.k === 'demo' || x.k === 'export' ? ` · ${num(x.clis)} cliente(s)` : ''}</span>
+        ${anVar(x.v, x.vb)}</button>`).join('')}</div></div>`;
   const fils = anAgrupar(sai, r => r.filial, anPl, x => ({ rot:filialCurta(x.k), sub:`${num(x.nfs.size)} nota(s)` }));
   const arms = anAgrupar(sai, r => r.arm || '—', anPl, x => ({ rot:x.k, sub:(nomeArmazem(x.k) || '').toLowerCase() }));
   const p1 = v => `${num1(v)} pl`;
 
   const bloco = (tit, nota, html) => `<div class="panel an-bloco"><div class="panel-head"><div><div class="section-title">${tit}</div><div class="section-note">${nota}</div></div></div><div class="panel-body">${html}</div></div>`;
-  return heros + grafDia + anRitmoMes(met === 'valor' || met === 'nfs' || met === 'pl' || AN_UNS.includes(met) ? met : 'nfs') +
+  return (_an.dest ? `<div class="aviso a-info an-dest-aviso"><span class="aviso-ico">i</span><div>Mostrando só <b>${esc(AN_DEST_ROT[_an.dest])}</b>. <a href="#" onclick="anSet('dest','');return false">Ver todos</a></div></div>` : '') +
+    heros + paraOnde + grafDia + anRitmoMes(met === 'valor' || met === 'nfs' || met === 'pl' || AN_UNS.includes(met) ? met : 'nfs') +
     `<div class="an-grade3">
       ${bloco('Tipo de saída', 'notas por tipo (pela TES)', anRanking(cats.map(c => ({ rot:c.rot, v:c.v })), v => num(v)))}
       ${bloco('Dia da semana', 'média de notas por dia trabalhado', anRanking(dow.filter(d => d.v), v => num1(v)))}
@@ -470,7 +517,7 @@ function anResumo(ls) {
     <div class="an-grade2">
       ${bloco('Produtos que mais saíram', 'top 10 em paletes', anRanking(prods, p1))}
       ${bloco('Para onde vai', 'estados, em paletes', anRanking(ufs, p1))}
-      ${bloco('Maiores clientes', 'top 10 em faturamento', anRanking(clis, anRc))}
+      ${bloco('Maiores clientes', _an.dest ? `top 10 em valor · ${AN_DEST_ROT[_an.dest].toLowerCase()}` : 'top 10 faturado (D2 e exportação)', anRanking(clis, anRc))}
       ${bloco('De onde sai', 'armazém da nota, em paletes', anRanking(arms.slice(0, 8), p1))}
     </div>
     <div class="panel"><div class="panel-head"><div><div class="section-title">Destaques do período</div><div class="section-note">o que os números dizem</div></div></div>
@@ -524,7 +571,7 @@ function anSaidas(ls) {
   _an.export = () => sai.map(r => { const i = typeof mvLoteInfo === 'function' ? mvLoteInfo(r.codigo, r.lote) : null;
     return { Emissão:String(r.emissao).slice(0, 10), NF:r.nf, Série:r.serie, Pedido:r.pedido, Filial:r.filial, Código:r.codigo, Produto:r.descricao, 'Tipo prod.':r.tipo_prod,
       Lote:r.lote, Fabricação:r.dt_fabricacao || i?.fab || '', Validade:r.dt_validade || i?.val || '', Armazém:r.arm, Quantidade:Number(r.quantidade) || 0, UM:r.un,
-      Paletes:Math.round(anPl(r) * 10) / 10, Valor:Number(r.valor) || 0, Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:mvQem(r) }; });
+      Paletes:Math.round(anPl(r) * 10) / 10, Valor:Number(r.valor) || 0, Destino:AN_DEST_ROT[anDestino(r)], Cliente:r.cli_nome, UF:r.cli_uf, TES:r.tes_desc, Usuário:mvQem(r) }; });
   return `${mvSaidas(ls, 'an', 'an', 'Notas de saída')}
   <div class="panel"><div class="panel-head"><div><div class="section-title">Saídas por tipo</div><div class="section-note">pela TES da nota${_mv.an.sai.arm || _mv.an.sai.tes || _mv.an.sai.q ? ' · com os filtros de cima' : ''}</div></div></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tipo</th><th class="num">Notas</th><th class="num">Pedidos</th>${AN_UNS.map(u => `<th class="num">${u}</th>`).join('')}<th class="num">Paletes</th><th class="num">Valor</th></tr></thead>
@@ -540,7 +587,7 @@ function anSaidas(ls) {
 
 /* ── Clientes ── */
 function anClientes(ls) {
-  const sai = ls.filter(r => r.tipo_mov === 'Saída' && anCli(r));
+  const sai = ls.filter(r => r.tipo_mov === 'Saída' && anCli(r) && anDoDestino(r));
   const g = new Map();
   for (const r of sai) { const k = anCli(r); (g.get(k) || g.set(k, []).get(k)).push(r); }
   const clis = [...g.values()].map(rs => ({ r:rs[0], o:anSoma(rs), ult:rs.map(x => String(x.emissao).slice(0, 10)).sort().pop() })).sort((a, b) => b.o.valor - a.o.valor);
@@ -550,7 +597,8 @@ function anClientes(ls) {
   const p = fatiar('an-cli', clis, anPerKey() + _an.tipo + clis.length);
   const colsU = u => AN_UNS.map(x => `<td class="num">${u.q[x] ? anQ(u.q[x]) : '<span class="num-zero">—</span>'}</td>`).join('');
   return `<div class="an-duas">
-  <div class="panel"><div class="panel-head"><div><div class="section-title">Clientes</div><div class="section-note">${num(clis.length)} no período, pelo valor</div></div></div>
+  <div class="panel"><div class="panel-head"><div><div class="section-title">Clientes</div><div class="section-note">${num(clis.length)} no período, pelo valor${_an.dest ? ` · só ${esc(AN_DEST_ROT[_an.dest].toLowerCase())}` : ''}</div></div>
+    <div class="seg">${[['', 'Todos'], ...AN_DESTINOS.map(([k, r]) => [k, r.replace('Faturamento a cliente', 'Cliente (D2)').replace('Demonstração de mercado', 'Demonstração (D8)').replace('Abastecimento de filiais', 'Filiais (42)')])].map(([v, t]) => `<button class="${(_an.dest || '') === v ? 'active' : ''}" onclick="anSet('dest','${v}')">${esc(t)}</button>`).join('')}</div></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cliente</th><th>UF</th><th class="num">Notas</th>${AN_UNS.map(u => `<th class="num">${u}</th>`).join('')}<th class="num">Valor</th><th>Última</th></tr></thead>
     <tbody>${p.itens.map(x => `<tr><td class="nome">${esc(x.r.cli_nome || x.r.cli_cod)}</td><td>${esc(x.r.cli_uf || '—')}</td><td class="num">${num(x.o.nfs.size)}</td>${colsU(x.o)}<td class="num">${anR(x.o.valor)}</td><td class="mono">${saData(x.ult)}</td></tr>`).join('') || '<tr><td colspan="8" class="num-zero">Nenhuma saída no período.</td></tr>'}</tbody></table></div>
     ${barraPag('an-cli', p, 'cliente(s)')}</div>
